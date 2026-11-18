@@ -24,4 +24,7 @@ const nextConfig: NextConfig = {
 export default nextConfig;
 
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-initOpenNextCloudflareForDev();
+// Dev only. It opens a remote proxy for the AI binding, which fails during a
+// CI build now that the workers.dev URL sits behind Cloudflare Access (no
+// service token in Workers Builds), and `next build` doesn't need bindings.
+if (process.env.NODE_ENV === "development") initOpenNextCloudflareForDev();
