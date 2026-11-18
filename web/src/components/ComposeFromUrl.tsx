@@ -26,7 +26,9 @@ export default function ComposeFromUrl() {
     const toAddrs = splitAddrs(searchParams.get("to"));
     const ccAddrs = splitAddrs(searchParams.get("cc"));
     const subject = searchParams.get("subject") ?? undefined;
-    const bodyPrefill = searchParams.get("body") ?? undefined;
+    // A link anyone can craft: never let it import a raw-HTML block
+    // (RawHtmlNode), which is reserved for the user's own signatures.
+    const bodyPrefill = searchParams.get("body")?.replace(/data-raw-html/gi, "data-x") ?? undefined;
 
     open({
       toAddrs: toAddrs.length > 0 ? toAddrs : undefined,

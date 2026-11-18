@@ -53,6 +53,9 @@ export function sanitizeQuotedHtml(rawHtml: string): string | null {
     for (const attr of [...el.attributes]) {
       if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
     }
+    // Only our own signatures may import as a raw-HTML block (RawHtmlNode).
+    // An inbound message must never smuggle markup past Lexical that way.
+    el.removeAttribute("data-raw-html");
     const href = el.getAttribute("href");
     if (href && /^\s*javascript:/i.test(href)) el.removeAttribute("href");
     const src = el.getAttribute("src");

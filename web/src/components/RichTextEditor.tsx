@@ -16,6 +16,7 @@ import { ListItemNode, ListNode, INSERT_ORDERED_LIST_COMMAND, INSERT_UNORDERED_L
 import { LinkNode, AutoLinkNode, TOGGLE_LINK_COMMAND } from "@lexical/link";
 import { TableNode, TableRowNode, TableCellNode, INSERT_TABLE_COMMAND } from "@lexical/table";
 import { $generateHtmlFromNodes, $generateNodesFromDOM } from "@lexical/html";
+import { RawHtmlNode } from "./RawHtmlNode";
 import {
   $getRoot,
   $getSelection,
@@ -146,6 +147,7 @@ export default function RichTextEditor({
           TableNode,
           TableRowNode,
           TableCellNode,
+          RawHtmlNode,
         ],
       }}
     >
