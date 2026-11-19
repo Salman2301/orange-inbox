@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { UnauthenticatedError, requireUser } from "@/lib/auth";
+import { claimDraftForSend, restoreClaimedDraft, type DraftRow } from "@/lib/drafts";
 import { SendError, sendMessage } from "@/lib/send";
 
 // #66 Confidential mode — defence-in-depth upper bound on the client-supplied
@@ -35,6 +36,7 @@ interface Body {
 }
 
 export async function POST(req: NextRequest) {
+  let claimed: DraftRow | null = null;
   try {
     const user = await requireUser();
     const b = (await req.json().catch(() => null)) as Body | null;
@@ -68,6 +70,18 @@ export async function POST(req: NextRequest) {
       confidential = { expiresAt: Math.floor(expires), passcode: b.confidential.passcode ?? null };
     }
 
+    // A draft is sent at most once: claim it before sending. If it is already
+    // gone, an earlier request (a double click, a repeated ⌘+Enter) sent it.
+    if (b.draft_id) {
+      claimed = await claimDraftForSend(user.id, b.draft_id);
+      if (!claimed) {
+        return NextResponse.json(
+          { error: "This draft was already sent.", code: "already_sent" },
+          { status: 409 },
+        );
+      }
+    }
+
     const { messageId, threadId } = await sendMessage(user.id, {
       fromMailboxId: b.from_mailbox_id,
       sendAsAliasId: b.send_as_alias_id,
@@ -86,6 +100,9 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ messageId, threadId }, { status: 201 });
   } catch (e) {
+    if (claimed) {
+      await restoreClaimedDraft(claimed).catch(err => console.error("restoreClaimedDraft failed", err));
+    }
     if (e instanceof UnauthenticatedError) {
       return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
     }

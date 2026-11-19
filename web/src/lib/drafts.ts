@@ -134,6 +134,44 @@ export async function deleteDraft(userId: string, draftId: string): Promise<bool
   return (res.meta?.changes ?? 0) > 0;
 }
 
+// Takes the draft out of the table in one statement so only one send request
+// can own it. A second click, a repeated ⌘+Enter or a replayed request finds
+// nothing to claim and is refused instead of sending the same email twice.
+// Returns null when the draft is already gone.
+export async function claimDraftForSend(userId: string, draftId: string): Promise<DraftRow | null> {
+  const row = await getDb()
+    .prepare("DELETE FROM drafts WHERE id = ? AND user_id = ? RETURNING *")
+    .bind(draftId, userId)
+    .first<DraftRow>();
+  return row ?? null;
+}
+
+// Puts a claimed draft back when the send failed, so the user keeps their
+// text and can try again.
+export async function restoreClaimedDraft(d: DraftRow): Promise<void> {
+  await getDb()
+    .prepare(
+      `INSERT OR IGNORE INTO drafts
+         (id, user_id, mailbox_id, to_json, cc_json, bcc_json, subject, body,
+          reply_to_message_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      d.id,
+      d.user_id,
+      d.mailbox_id,
+      d.to_json,
+      d.cc_json,
+      d.bcc_json,
+      d.subject,
+      d.body,
+      d.reply_to_message_id,
+      d.created_at,
+      d.updated_at,
+    )
+    .run();
+}
+
 async function assertCanSendFrom(userId: string, mailboxId: string): Promise<void> {
   const identity = await findIdentity(userId, mailboxId);
   if (!identity) throw new DraftError("not_authorised", "You can't use that mailbox.");

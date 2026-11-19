@@ -337,6 +337,10 @@ function ComposeModal({
   const [minimized, setMinimized] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [isSending, startSending] = useTransition();
+  // Set synchronously when a send starts. isSending only flips on the next
+  // render, so a fast second click or ⌘+Enter could start a second send of
+  // the same email before the button disables.
+  const sendInFlightRef = useRef(false);
   const [isSavingDraft, startSavingDraft] = useTransition();
 
   const fromIdentity = useMemo(
@@ -412,6 +416,8 @@ function ComposeModal({
       const inSelect = target?.tagName === "SELECT";
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !inSelect && !sendMenuOpen) {
         e.preventDefault();
+        // Holding the keys auto-repeats keydown; only the first press sends.
+        if (e.repeat) return;
         submitRef.current({ archiveAfterSend: e.shiftKey });
         return;
       }
@@ -644,7 +650,22 @@ function ComposeModal({
     };
   }
 
+  // Runs one send (now or scheduled) at a time; extra calls while one is in
+  // flight are dropped.
+  function runSend(fn: () => Promise<void>) {
+    if (sendInFlightRef.current) return;
+    sendInFlightRef.current = true;
+    startSending(async () => {
+      try {
+        await fn();
+      } finally {
+        sendInFlightRef.current = false;
+      }
+    });
+  }
+
   function submit(opts?: { archiveAfterSend?: boolean }) {
+    if (sendInFlightRef.current) return;
     setError(null);
     const toList = splitList(to);
     const ccList = splitList(cc);
@@ -670,7 +691,7 @@ function ComposeModal({
     // thread to archive. New-compose flows pass undefined → no-op.
     const shouldArchive = !!opts?.archiveAfterSend && !!archiveThreadId;
 
-    startSending(async () => {
+    runSend(async () => {
       // With Undo Send enabled, route through the scheduled pipeline with a
       // short hold window. The toast shown after onClose() lets the user
       // cancel within the delay; the existing cron picks the row up after.
@@ -811,6 +832,7 @@ function ComposeModal({
   }
 
   function schedule(scheduledForUnix: number) {
+    if (sendInFlightRef.current) return;
     setError(null);
     const toList = splitList(to);
     const ccList = splitList(cc);
@@ -832,7 +854,7 @@ function ComposeModal({
       return;
     }
     const effectiveTrackOpens = trackOpens && !confidential;
-    startSending(async () => {
+    runSend(async () => {
       const res = await fetch("/api/scheduled", {
         method: "POST",
         headers: { "content-type": "application/json" },
