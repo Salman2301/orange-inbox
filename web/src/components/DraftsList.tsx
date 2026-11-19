@@ -31,6 +31,7 @@ export default function DraftsList({ drafts }: Props) {
               onClick={() =>
                 compose.open({
                   draftId: d.id,
+                  replyToMessageId: d.reply_to_message_id ?? undefined,
                   preferredMailboxId: d.mailbox_id,
                   toAddrs: to,
                   ccAddrs: cc,

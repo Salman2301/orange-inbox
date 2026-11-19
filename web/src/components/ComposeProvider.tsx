@@ -243,6 +243,9 @@ function ComposeModal({
   // From mid-compose won't swap the signature (v1 limitation).
   const initialBodyHtml = useMemo(() => {
     const prefillHtml = toHtml(args.bodyPrefill ?? "");
+    // A saved draft's body already holds its signature (and any quote), so
+    // reopening it must not append another copy on every open.
+    if (args.draftId) return prefillHtml;
     const sig = initial?.signature_html ?? "";
     const quoted = args.quotedHtml ?? "";
 
@@ -256,7 +259,7 @@ function ComposeModal({
     if (!sig) return prefillHtml;
     const sepAndSig = `<p>-- </p>${sig}`;
     return prefillHtml ? `${prefillHtml}<p><br></p>${sepAndSig}` : `<p><br></p>${sepAndSig}`;
-  }, [args.bodyPrefill, args.quotedHtml, initial]);
+  }, [args.bodyPrefill, args.quotedHtml, args.draftId, initial]);
 
   // The composer dropdown keys off Identity.id ("<mailbox_id>" for mailboxes,
   // "alias:<id>" for promoted aliases) so a single <select> covers both
@@ -359,6 +362,8 @@ function ComposeModal({
     let cancelled = false;
     async function pickFromReply() {
       if (!args.replyToMessageId) return;
+      // A reopened draft keeps the From it was saved with.
+      if (args.draftId) return;
       try {
         const res = await fetch(
           `/api/messages/${args.replyToMessageId}/recipients`,
@@ -903,7 +908,7 @@ function ComposeModal({
 
   return (
     <ModalShell onBackdrop={() => setMinimized(true)}>
-      <header className="flex items-center justify-between px-4 py-2 border-b border-neutral-200 dark:border-neutral-800">
+      <header className="shrink-0 flex items-center justify-between px-4 py-2 border-b border-neutral-200 dark:border-neutral-800">
         <span className="text-sm font-medium">
           {args.replyToMessageId ? "Reply" : draftId ? "Draft" : "New message"}
         </span>
@@ -929,6 +934,9 @@ function ComposeModal({
         </div>
       </header>
 
+      {/* Fields + editor scroll together between the pinned header and
+          footer, so a long body can never push Send out of the modal. */}
+      <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="px-4 py-2 space-y-2 text-sm">
         <Field label="From">
           <select
@@ -1004,9 +1012,10 @@ function ComposeModal({
           />
         )}
       </div>
+      </div>
 
       {(attachments.length > 0 || uploadError) && (
-        <div className="px-4 py-2 border-t border-neutral-200 dark:border-neutral-800 space-y-2">
+        <div className="shrink-0 max-h-32 overflow-y-auto px-4 py-2 border-t border-neutral-200 dark:border-neutral-800 space-y-2">
           {attachments.length > 0 && (
             <ul className="flex flex-wrap gap-2">
               {attachments.map(a => {
@@ -1046,13 +1055,13 @@ function ComposeModal({
       )}
 
       {error && (
-        <div className="px-4 py-2 text-xs text-red-600 border-t border-neutral-200 dark:border-neutral-800">
+        <div className="shrink-0 px-4 py-2 text-xs text-red-600 border-t border-neutral-200 dark:border-neutral-800">
           {error}
         </div>
       )}
 
       {confirmingDiscard && (
-        <div className="px-4 py-3 text-xs border-t border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-700/60 flex items-center justify-between gap-3">
+        <div className="shrink-0 px-4 py-3 text-xs border-t border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-700/60 flex items-center justify-between gap-3">
           <span className="text-amber-900 dark:text-amber-200">
             Discard this draft? Unsaved content will be lost.
           </span>
@@ -1075,7 +1084,7 @@ function ComposeModal({
         </div>
       )}
 
-      <footer className="flex items-center justify-between gap-2 px-4 py-3 border-t border-neutral-200 dark:border-neutral-800">
+      <footer className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-t border-neutral-200 dark:border-neutral-800">
         <div className="flex items-center gap-3">
           <TemplatePicker onPick={applyTemplate} />
           <input
@@ -2030,8 +2039,11 @@ function ModalShell({
   }
 
   return (
+    // On desktop the backdrop is see-through and lets clicks and scrolling
+    // pass to the page, so the thread stays readable while you write. On
+    // mobile the modal is full-screen and a tap outside still minimizes.
     <div
-      className="fixed inset-0 z-50 flex items-end justify-end bg-black/30 sm:p-6"
+      className="fixed inset-0 z-50 flex items-end justify-end bg-black/30 sm:bg-transparent sm:pointer-events-none sm:p-6"
       onClick={onBackdrop}
     >
       <div
@@ -2040,7 +2052,7 @@ function ModalShell({
           transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
           transition: dragY > 0 ? "none" : "transform 0.2s ease-out",
         }}
-        className="w-full h-full sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
+        className="pointer-events-auto w-full h-full sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
       >
         <div
           onTouchStart={onTouchStart}

@@ -30,6 +30,10 @@ export interface DraftListItem {
   subject: string | null;
   body: string | null;
   snippet: string | null;
+  // The message this draft replies to. The Drafts list hands it back to
+  // compose so a reopened reply still sends In-Reply-To/References and lands
+  // in the original thread instead of starting a new one.
+  reply_to_message_id: string | null;
   updated_at: number;
 }
 
@@ -49,6 +53,7 @@ export async function listDraftsForUser(userId: string): Promise<DraftListItem[]
       `SELECT d.id, d.mailbox_id, dom.name AS domain_name, mb.local_part,
               d.to_json, d.cc_json, d.subject, d.body,
               SUBSTR(COALESCE(d.body, ''), 1, 200) AS snippet,
+              d.reply_to_message_id,
               d.updated_at
          FROM drafts d
          INNER JOIN mailboxes mb ON mb.id = d.mailbox_id
