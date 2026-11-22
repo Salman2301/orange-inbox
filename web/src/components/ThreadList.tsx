@@ -95,6 +95,19 @@ export default function ThreadList({
   // URL to highlight its row.
   const activeThreadId =
     activeThreadIdProp ?? (pathname.split("/")[3] ? decodeURIComponent(pathname.split("/")[3]) : undefined);
+  // A full page load of /inbox/all?view=<tab> can't pass ?view= to the layout
+  // (it only sees the RSC `next-url` header on client navigations), so the
+  // server falls back to the remembered-tab cookie. If that disagrees with
+  // the URL, adopt the URL's tab and re-render once.
+  useEffect(() => {
+    if (!viewParam || !QUADRANT_VALUES.has(viewParam) || viewParam === serverQuadrant) return;
+    try {
+      document.cookie = `${TRIAGE_VIEW_COOKIE}=${viewParam}; path=/; max-age=31536000; samesite=lax`;
+    } catch {
+      return;
+    }
+    router.refresh();
+  }, [viewParam, serverQuadrant, router]);
   // Query string the list was filtered with (?view=, ?category=, …). Thread
   // links carry it so opening a thread keeps the same tab and list.
   const listQuery = searchParams.toString();
