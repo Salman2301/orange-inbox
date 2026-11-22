@@ -1,5 +1,6 @@
+import { cache } from "react";
 import { headers } from "next/headers";
-import { getDb } from "./db";
+import { getCtx, getDb } from "./db";
 
 export interface User {
   id: string;
@@ -20,26 +21,48 @@ interface UserRow {
   is_admin: number;
   undo_send_seconds: number;
   week_start_day: number | null;
+  last_seen_at: number | null;
 }
+
+// Only bump last_seen_at when it's older than this. It is informational, and
+// writing it on every request cost a database round-trip per request.
+const LAST_SEEN_RESOLUTION_SECONDS = 300;
 
 const ACCESS_EMAIL_HEADER = "cf-access-authenticated-user-email";
 
 // Resolve the current user from the Cloudflare Access JWT/header set by
 // Access in front of the host Worker. In `next dev` (no Access in the loop),
 // fall back to DEV_USER_EMAIL so local development is usable.
-export async function getCurrentUser(): Promise<User | null> {
+// Memoised per request: the inbox layout and its page (plus nested server
+// components) each ask for the user, and every lookup was its own D1 query.
+export const getCurrentUser = cache(loadCurrentUser);
+
+async function loadCurrentUser(): Promise<User | null> {
   const email = await resolveEmail();
   if (!email) return null;
 
   const db = getDb();
   const existing = await db
     .prepare(
-      "SELECT id, email, display_name, is_admin, undo_send_seconds, week_start_day FROM users WHERE email = ?",
+      "SELECT id, email, display_name, is_admin, undo_send_seconds, week_start_day, last_seen_at FROM users WHERE email = ?",
     )
     .bind(email)
     .first<UserRow>();
   if (existing) {
-    await db.prepare("UPDATE users SET last_seen_at = unixepoch() WHERE id = ?").bind(existing.id).run();
+    const now = Math.floor(Date.now() / 1000);
+    if (!existing.last_seen_at || now - existing.last_seen_at > LAST_SEEN_RESOLUTION_SECONDS) {
+      // Off the critical path: don't make the response wait on this write.
+      const write = db
+        .prepare("UPDATE users SET last_seen_at = unixepoch() WHERE id = ?")
+        .bind(existing.id)
+        .run()
+        .catch(err => console.warn("last_seen_at update failed", err));
+      try {
+        getCtx().waitUntil(write);
+      } catch {
+        await write;
+      }
+    }
     return rowToUser(existing);
   }
 

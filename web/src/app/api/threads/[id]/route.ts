@@ -162,6 +162,7 @@ export async function PATCH(
         if (typeof b.starred === "boolean") actions.push(b.starred ? "star" : "unstar");
         if (typeof b.archived === "boolean") actions.push(b.archived ? "archive" : "unarchive");
         if (b.read === false) actions.push("mark_unread");
+        if (b.read === true) actions.push("read");
         if (typeof b.muted === "boolean") actions.push(b.muted ? "mute" : "unmute");
         if (typeof b.pinned === "boolean") actions.push(b.pinned ? "pin" : "unpin");
         for (const action of actions) {

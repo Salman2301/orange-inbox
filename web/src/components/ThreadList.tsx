@@ -870,7 +870,13 @@ function ThreadRow({
   }, [isExiting, t.id, onExited]);
   const sender = senderLabel(t.last_from_addr, t.last_from_name);
   const subject = t.last_subject || "(no subject)";
-  const isUnread = t.unread_count > 0;
+  // The open thread is shown as read right away; the server catches up via
+  // MarkReadRefresh without the row waiting on it.
+  const isUnread = t.unread_count > 0 && !isActive;
+  // Prefetch the full thread once the user shows intent (hover / touch /
+  // keyboard focus), so the click renders from the client cache. Not on
+  // viewport entry: that would render every visible thread on the server.
+  const [prefetchIntent, setPrefetchIntent] = useState(false);
   const avatarSeed = t.last_from_addr || sender;
   // Per-sender color flair (issue #48). The hue is hashed from the canonical
   // email so the same sender stays the same color even when their display
@@ -1048,6 +1054,10 @@ function ThreadRow({
             data-thread-row
             href={`/inbox/${encodeURIComponent(scope)}/${t.id}${listQuery ? `?${listQuery}` : ""}`}
             aria-current={isActive ? "page" : undefined}
+            prefetch={prefetchIntent ? true : false}
+            onMouseEnter={() => setPrefetchIntent(true)}
+            onFocus={() => setPrefetchIntent(true)}
+            onTouchStart={() => setPrefetchIntent(true)}
             style={{
               paddingTop: "var(--row-py)",
               paddingBottom: "var(--row-py)",

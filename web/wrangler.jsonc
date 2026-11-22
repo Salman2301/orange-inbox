@@ -11,6 +11,11 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+
+  // Run the Worker next to its D1 database instead of next to the visitor.
+  // Pages make many sequential D1 queries; from the visitor's edge each was a
+  // ~150ms round-trip to the D1 primary, which dominated response time.
+  "placement": { "mode": "smart" },
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",

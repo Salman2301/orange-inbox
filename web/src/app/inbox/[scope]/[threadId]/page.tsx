@@ -4,7 +4,6 @@ import { getAssignment } from "@/lib/assignments";
 import { promoteInvitesForThread } from "@/lib/calendar";
 import { getThreadDetail, listVipAddresses } from "@/lib/queries";
 import { listNotes } from "@/lib/thread-notes";
-import { markThreadRead } from "@/lib/threads-mutate";
 import {
   getContactForUser,
   getContactsLookup,
@@ -55,9 +54,10 @@ export default async function ScopedDetailPage({
   // router.refresh() in the client so the inbox layout (sidebar badges,
   // thread-list row weight) re-fetches with fresh counts.
   const wasUnread = detail.thread.unread_count > 0;
-  // Side-effect during render is fine here: this page is dynamic, the
-  // mutation is idempotent, and it's auth-gated inside markThreadRead.
-  await markThreadRead(user.id, threadId);
+  // Marking read happens on the client once the thread is actually shown
+  // (MarkReadRefresh). Doing it here blocked every open on several database
+  // writes, and would mark threads read when the list prefetches them on
+  // hover.
 
   // Lazy promote any inbound invites in this thread to the user's
   // calendar_events (#77). Fire-and-forget — render must not block on the
@@ -70,7 +70,7 @@ export default async function ScopedDetailPage({
   ).catch(err => console.warn("promoteInvitesForThread", err));
   return (
     <>
-      {wasUnread && <MarkReadRefresh />}
+      {wasUnread && <MarkReadRefresh threadId={threadId} />}
       <ThreadView
         detail={detail}
         mailboxId={detail.thread.mailbox_id}

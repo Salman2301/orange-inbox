@@ -190,6 +190,19 @@ export async function listThreads(
   } else if (!opts.includeArchived) {
     where.push("ti.archived = 0");
   }
+  // Blocked / reported-spam senders. Report spam and Block sender only
+  // archive the thread, and the unified "All inboxes" view deliberately
+  // includes archived threads, so without this a reported conversation kept
+  // showing there. Hide any thread whose latest sender is blocked on its
+  // mailbox; the Spam view (listSpamReportedThreads) and the Archived view
+  // remain the places to review them.
+  if (!opts.archivedOnly) {
+    where.push(
+      `NOT EXISTS (SELECT 1 FROM blocked_senders bs
+                    WHERE bs.mailbox_id = ti.mailbox_id
+                      AND bs.addr = LOWER(ti.last_from_addr))`,
+    );
+  }
   const binds: unknown[] = [userId];
 
   // Muted threads are visible in the unified "all" view but hidden from

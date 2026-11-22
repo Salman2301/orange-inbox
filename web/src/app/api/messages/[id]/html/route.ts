@@ -45,7 +45,10 @@ export async function GET(
         // email HTML relies on.
         "Content-Security-Policy":
           "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; sandbox",
-        "Cache-Control": "private, no-store",
+        // A stored message body never changes, so let the browser keep it:
+        // reopening a thread then renders the email without a round-trip.
+        // `private` keeps it out of shared caches.
+        "Cache-Control": "private, max-age=86400, immutable",
       },
     });
   } catch (e) {
