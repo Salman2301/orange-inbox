@@ -139,6 +139,7 @@ export default function ThreadView({
               (thread.follow_up_days != null ? thread.follow_up_days * 1440 : null)
             }
             mailboxId={thread.mailbox_id}
+            spamSenderAddr={lastInbound?.from_addr || null}
             currentUserId={currentUserId}
             initialAssignment={
               assignment

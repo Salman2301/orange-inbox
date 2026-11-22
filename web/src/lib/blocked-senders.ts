@@ -83,3 +83,44 @@ export async function flagMessageAsSpamReported(
     .bind(userId, ctx.messageId)
     .run();
 }
+
+// Thread-level variant of lookupMessageForUser: the most recent inbound
+// message in a thread the user can access. Thread-level "Report spam" (list
+// right-click menu, thread toolbar) acts on this message's sender. Returns
+// null when the thread is inaccessible or has no inbound message (e.g. a
+// thread made only of the user's own sent mail).
+export async function lookupLatestInboundMessageForThread(
+  userId: string,
+  threadId: string,
+): Promise<MessageContext | null> {
+  const access = await getDb()
+    .prepare(
+      `SELECT ti.mailbox_id
+         FROM threads_index ti
+         INNER JOIN user_mailbox_access uma
+                 ON uma.mailbox_id = ti.mailbox_id AND uma.user_id = ?
+        WHERE ti.thread_id = ?
+        LIMIT 1`,
+    )
+    .bind(userId, threadId)
+    .first<{ mailbox_id: string }>();
+  if (!access) return null;
+
+  const mailDb = await getMailDbForThread(threadId);
+  const row = await mailDb
+    .prepare(
+      `SELECT id, from_addr FROM messages
+        WHERE thread_id = ? AND direction = 'inbound' AND from_addr IS NOT NULL AND from_addr <> ''
+        ORDER BY date DESC
+        LIMIT 1`,
+    )
+    .bind(threadId)
+    .first<{ id: string; from_addr: string }>();
+  if (!row) return null;
+  return {
+    messageId: row.id,
+    threadId,
+    mailboxId: access.mailbox_id,
+    fromAddr: row.from_addr,
+  };
+}

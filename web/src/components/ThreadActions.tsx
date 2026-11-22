@@ -32,6 +32,10 @@ interface Props {
   initialFollowUpMinutes?: number | null;
   // Mailbox the thread lives on — drives the assignment menu's member fetch.
   mailboxId: string;
+  // Sender of the latest inbound message. When set, the More menu offers
+  // "Report spam" (blocks this sender on the mailbox + archives the thread).
+  // Null for threads with no inbound mail (nothing to report).
+  spamSenderAddr?: string | null;
   // Current user id, needed to render "Claim" vs "Reassign" and to set the
   // self-claim button's payload.
   currentUserId: string;
@@ -74,6 +78,7 @@ export default function ThreadActions({
   initialFollowUpEnabled = false,
   initialFollowUpMinutes = null,
   mailboxId,
+  spamSenderAddr = null,
   currentUserId,
   initialAssignment,
 }: Props) {
@@ -111,7 +116,7 @@ export default function ThreadActions({
   const [isMutePending, startMuteTransition] = useTransition();
   const [isPinPending, startPinTransition] = useTransition();
   const [isFollowUpPending, startFollowUpTransition] = useTransition();
-  // Overflow menu — Pin / Mute / Mark unread / Delete live here so the
+  // Overflow menu — Pin / Mute / Mark unread / Report spam / Delete live here so the
   // primary toolbar stays compact. Mirrors the MessageMenu pattern.
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -403,6 +408,32 @@ export default function ThreadActions({
     setPending(null);
   }
 
+  // Thread-level Report spam. Blocks the latest inbound sender, archives the
+  // thread and flags the message — see /api/threads/<id>/report-spam.
+  const [isSpamPending, startSpamTransition] = useTransition();
+  function reportSpam() {
+    if (!spamSenderAddr) return;
+    if (
+      !confirm(
+        `Report ${spamSenderAddr} as spam? Future mail from this address will be blocked and this conversation archived.`,
+      )
+    )
+      return;
+    setError(null);
+    startSpamTransition(async () => {
+      const res = await fetch(`/api/threads/${threadId}/report-spam`, { method: "POST" });
+      if (!res.ok) {
+        const b = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(b.error ?? `Failed (${res.status})`);
+        return;
+      }
+      dismissed.dismiss(threadId);
+      toast({ message: `Reported spam · ${spamSenderAddr} blocked` });
+      router.push("/inbox/all");
+      router.refresh();
+    });
+  }
+
   const isDeletePending = pending?.kind === "delete";
   const anyPending = pending !== null;
 
@@ -517,6 +548,22 @@ export default function ThreadActions({
                     Mark unread
                   </button>
                   <div className="border-t border-neutral-200 dark:border-neutral-800" />
+                  {spamSenderAddr && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-action="report-spam"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        reportSpam();
+                      }}
+                      disabled={isSpamPending || anyPending}
+                      title={`Block ${spamSenderAddr} and archive this conversation`}
+                      className="block w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 focus:bg-red-50 dark:focus:bg-red-950/30 focus:outline-none disabled:opacity-50"
+                    >
+                      Report spam
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"

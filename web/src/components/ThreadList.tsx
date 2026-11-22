@@ -16,6 +16,7 @@ import CategoryTabs from "./CategoryTabs";
 import { useDismissedThreads } from "./DismissedThreadsProvider";
 import EmptyState from "./EmptyState";
 import LabelChip from "./LabelChip";
+import ThreadContextMenu, { type ThreadMenuAction } from "./ThreadContextMenu";
 import UndoToast from "./UndoToast";
 
 interface Props {
@@ -160,33 +161,41 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
   const categoryTabsEnabled = showsCategoryTabs(scope);
 
   // Scroll memory — the <ul> is the scroller. We persist its scrollTop to
-  // sessionStorage keyed by the current pathname+search so navigating into a
+  // sessionStorage keyed by the list's scope + search so navigating into a
   // thread and back restores position without bleeding across mailboxes or
   // triage tabs.
+  //
+  // The key must NOT include the thread id: the list lives in the scope
+  // layout and stays mounted while /inbox/<scope>/<threadId> changes. Keying
+  // on the full pathname made every thread click look like a new list and
+  // reset it to the top.
   const listRef = useRef<HTMLUListElement>(null);
   const scrollKey = useMemo(
-    () => `${SCROLL_KEY_PREFIX}${pathname}?${searchParams.toString()}`,
-    [pathname, searchParams],
+    () => `${SCROLL_KEY_PREFIX}/inbox/${encodeURIComponent(scope)}?${searchParams.toString()}`,
+    [scope, searchParams],
   );
+  const restoredKeyRef = useRef<string | null>(null);
 
-  // Restore on mount / whenever the scroll key changes (e.g. user toggles
-  // triage tab, which swaps the scope filter and remounts threads). Done in
-  // a layout-friendly effect so the user doesn't see a flash at top.
+  // Restore when the list itself changes (scope / triage tab), and re-apply
+  // after opening or leaving a thread in case the browser dropped the offset
+  // while the list was hidden (mobile shows list and reader one at a time).
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
     try {
       const raw = sessionStorage.getItem(scrollKey);
-      const top = raw ? Number(raw) : 0;
-      if (Number.isFinite(top) && top > 0) {
+      const saved = raw ? Number(raw) : 0;
+      const top = Number.isFinite(saved) && saved > 0 ? saved : 0;
+      if (restoredKeyRef.current !== scrollKey) {
+        restoredKeyRef.current = scrollKey;
         el.scrollTop = top;
-      } else {
-        el.scrollTop = 0;
+      } else if (top > 0 && el.scrollTop === 0) {
+        el.scrollTop = top;
       }
     } catch {
       // sessionStorage may throw in private mode / quota — best effort only.
     }
-  }, [scrollKey]);
+  }, [scrollKey, pathname]);
 
   // Debounced save on scroll. We attach the listener via the effect (rather
   // than React's onScroll prop) so we can rebind cleanly when the key changes
@@ -380,6 +389,93 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
       setSwipeUndo({ threadId, key: swipeUndoSeq.current });
       router.refresh();
     });
+  }
+
+  // Right-click menu on a row. Holds the row's thread and the cursor point.
+  const [contextMenu, setContextMenu] = useState<{
+    thread: ThreadListItem;
+    x: number;
+    y: number;
+  } | null>(null);
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
+
+  async function patchThread(id: string, body: Record<string, unknown>, failMsg: string) {
+    setBulkError(null);
+    const res = await fetch(`/api/threads/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }).catch(() => null);
+    if (!res || !res.ok) {
+      setBulkError(failMsg);
+      return false;
+    }
+    router.refresh();
+    return true;
+  }
+
+  function onRowMenuAction(action: ThreadMenuAction, t: ThreadListItem) {
+    switch (action) {
+      case "open-new-tab":
+        window.open(`/inbox/${encodeURIComponent(scope)}/${t.id}`, "_blank", "noopener");
+        return;
+      case "archive":
+        if (t.archived === 1) void patchThread(t.id, { archived: false }, "Move to inbox failed");
+        else archiveOneFromSwipe(t.id);
+        return;
+      case "toggle-read":
+        void patchThread(t.id, { read: t.unread_count === 0 }, "Update failed");
+        return;
+      case "toggle-star":
+        void patchThread(t.id, { starred: t.starred !== 1 }, "Star failed");
+        return;
+      case "toggle-pin":
+        void patchThread(t.id, { pinned: t.pinned !== 1 }, "Pin failed");
+        return;
+      case "toggle-mute":
+        void patchThread(t.id, { muted: t.muted !== 1 }, "Mute failed");
+        return;
+      case "report-spam": {
+        const who = t.last_from_addr ? ` from ${t.last_from_addr}` : "";
+        if (
+          !confirm(
+            `Report this conversation${who} as spam? The sender will be blocked and the conversation archived.`,
+          )
+        )
+          return;
+        setBulkError(null);
+        dismissed.dismiss(t.id);
+        void fetch(`/api/threads/${t.id}/report-spam`, { method: "POST" }).then(async res => {
+          if (!res.ok) {
+            dismissed.restore(t.id);
+            const b = (await res.json().catch(() => ({}))) as { error?: string };
+            setBulkError(
+              b.error === "no_inbound_sender"
+                ? "Nothing to report: this conversation has no incoming mail"
+                : "Report spam failed",
+            );
+            return;
+          }
+          if (activeThreadId === t.id) router.push(`/inbox/${encodeURIComponent(scope)}`);
+          router.refresh();
+        });
+        return;
+      }
+      case "delete":
+        if (!confirm("Permanently delete this conversation?")) return;
+        setBulkError(null);
+        dismissed.dismiss(t.id);
+        void fetch(`/api/threads/${t.id}`, { method: "DELETE" }).then(res => {
+          if (!res.ok) {
+            dismissed.restore(t.id);
+            setBulkError("Delete failed");
+            return;
+          }
+          if (activeThreadId === t.id) router.push(`/inbox/${encodeURIComponent(scope)}`);
+          router.refresh();
+        });
+        return;
+    }
   }
 
   async function undoSwipeArchive(threadId: string) {
@@ -595,11 +691,27 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
                   onExited={onExited}
                   onToggleSelect={on => toggleOne(t.id, on)}
                   onSwipeArchive={() => archiveOneFromSwipe(t.id)}
+                  onContextMenu={e => {
+                    // Shift+right-click keeps the browser's own menu.
+                    if (e.shiftKey) return;
+                    e.preventDefault();
+                    setContextMenu({ thread: t, x: e.clientX, y: e.clientY });
+                  }}
                 />
               ))}
             </Fragment>
           ))}
         </ul>
+      )}
+
+      {contextMenu && (
+        <ThreadContextMenu
+          thread={contextMenu.thread}
+          x={contextMenu.x}
+          y={contextMenu.y}
+          onAction={onRowMenuAction}
+          onClose={closeContextMenu}
+        />
       )}
 
       {swipeUndo && (
@@ -696,6 +808,7 @@ interface ThreadRowProps {
   onExited: (id: string) => void;
   onToggleSelect: (on: boolean) => void;
   onSwipeArchive: () => void;
+  onContextMenu: (e: React.MouseEvent<HTMLLIElement>) => void;
 }
 
 function ThreadRow({
@@ -709,6 +822,7 @@ function ThreadRow({
   onExited,
   onToggleSelect,
   onSwipeArchive,
+  onContextMenu,
 }: ThreadRowProps) {
   // Once exiting, schedule the actual removal. Timer-based (not animationend)
   // so reduced-motion users — whose collapse animation is suppressed — still
@@ -835,6 +949,7 @@ function ThreadRow({
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
       onTouchCancel={onTouchCancel}
+      onContextMenu={onContextMenu}
       className="relative overflow-hidden"
     >
       {swiping && (
