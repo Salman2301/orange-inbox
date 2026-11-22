@@ -19,6 +19,12 @@ export type TriageQuadrant =
   | "all";
 
 export const DEFAULT_QUADRANT: TriageQuadrant = "all";
+
+// Last triage tab the user picked on the unified inbox. Written by the
+// client when a tab is chosen, read by the inbox layout whenever the URL has
+// no ?view= (opening a thread, coming back via the sidebar, a fresh visit),
+// so the inbox reopens on the tab the user was on.
+export const TRIAGE_VIEW_COOKIE = "triage-view";
 export const QUADRANT_VALUES: ReadonlySet<string> = new Set([
   "action_needed",
   "quiet_humans",

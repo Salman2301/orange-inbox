@@ -8,6 +8,8 @@ import { dateBucket, formatThreadDate, senderLabel } from "@/lib/format";
 import {
   DEFAULT_QUADRANT,
   QUADRANT_LABELS,
+  QUADRANT_VALUES,
+  TRIAGE_VIEW_COOKIE,
   parseQuadrant,
   type TriageQuadrant,
 } from "@/lib/triage";
@@ -24,6 +26,9 @@ interface Props {
   scope: string;
   activeThreadId?: string;
   showDomain: boolean;
+  // Triage tab the server filtered by (URL ?view= or the remembered-tab
+  // cookie). Used when the URL itself carries no ?view=.
+  quadrant?: TriageQuadrant;
 }
 
 interface AppliableLabel {
@@ -72,11 +77,27 @@ function showsCategoryTabs(scope: string): boolean {
   return true;
 }
 
-export default function ThreadList({ threads: rawThreads, scope, activeThreadId, showDomain }: Props) {
+export default function ThreadList({
+  threads: rawThreads,
+  scope,
+  activeThreadId: activeThreadIdProp,
+  showDomain,
+  quadrant: serverQuadrant = DEFAULT_QUADRANT,
+}: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const quadrant = parseQuadrant(searchParams.get("view"));
+  const viewParam = searchParams.get("view");
+  const quadrant =
+    viewParam && QUADRANT_VALUES.has(viewParam) ? parseQuadrant(viewParam) : serverQuadrant;
+  // The list lives in the scope layout, so it is still on screen while a
+  // thread is open at /inbox/<scope>/<threadId>. Read the open thread off the
+  // URL to highlight its row.
+  const activeThreadId =
+    activeThreadIdProp ?? (pathname.split("/")[3] ? decodeURIComponent(pathname.split("/")[3]) : undefined);
+  // Query string the list was filtered with (?view=, ?category=, …). Thread
+  // links carry it so opening a thread keeps the same tab and list.
+  const listQuery = searchParams.toString();
   // Tab toggling and bulk actions feel laggy when the router blocks on the
   // RSC roundtrip. React's transition primitive marks those navigations as
   // non-blocking so the rest of the UI stays interactive in the meantime.
@@ -171,8 +192,9 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
   // reset it to the top.
   const listRef = useRef<HTMLUListElement>(null);
   const scrollKey = useMemo(
-    () => `${SCROLL_KEY_PREFIX}/inbox/${encodeURIComponent(scope)}?${searchParams.toString()}`,
-    [scope, searchParams],
+    () =>
+      `${SCROLL_KEY_PREFIX}/inbox/${encodeURIComponent(scope)}?view=${quadrant}&category=${searchParams.get("category") ?? ""}`,
+    [scope, quadrant, searchParams],
   );
   const restoredKeyRef = useRef<string | null>(null);
 
@@ -261,6 +283,12 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
   }, [labelMenuOpen]);
 
   function navigateToQuadrant(next: TriageQuadrant) {
+    // Remember the tab so the inbox reopens on it (see TRIAGE_VIEW_COOKIE).
+    try {
+      document.cookie = `${TRIAGE_VIEW_COOKIE}=${next}; path=/; max-age=31536000; samesite=lax`;
+    } catch {
+      // Cookies blocked — the tab still works for this visit via ?view=.
+    }
     const params = new URLSearchParams(searchParams.toString());
     if (next === DEFAULT_QUADRANT) params.delete("view");
     else params.set("view", next);
@@ -417,7 +445,11 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
   function onRowMenuAction(action: ThreadMenuAction, t: ThreadListItem) {
     switch (action) {
       case "open-new-tab":
-        window.open(`/inbox/${encodeURIComponent(scope)}/${t.id}`, "_blank", "noopener");
+        window.open(
+          `/inbox/${encodeURIComponent(scope)}/${t.id}${listQuery ? `?${listQuery}` : ""}`,
+          "_blank",
+          "noopener",
+        );
         return;
       case "archive":
         if (t.archived === 1) void patchThread(t.id, { archived: false }, "Move to inbox failed");
@@ -683,6 +715,7 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
                   key={t.id}
                   thread={t}
                   scope={scope}
+                  listQuery={listQuery}
                   showDomain={showDomain}
                   isActive={activeThreadId === t.id}
                   isSelected={selected.has(t.id)}
@@ -797,6 +830,7 @@ const ENTER_MAX_STEPS = 14;
 interface ThreadRowProps {
   thread: ThreadListItem;
   scope: string;
+  listQuery: string;
   showDomain: boolean;
   isActive: boolean;
   isSelected: boolean;
@@ -814,6 +848,7 @@ interface ThreadRowProps {
 function ThreadRow({
   thread: t,
   scope,
+  listQuery,
   showDomain,
   isActive,
   isSelected,
@@ -972,6 +1007,14 @@ function ThreadRow({
         }}
         className="bg-white dark:bg-neutral-950 relative"
       >
+        {isActive && (
+          // Open-thread marker: brand bar over the unread flair so the row
+          // you're reading stands out from a merely hovered one.
+          <span
+            aria-hidden
+            className="absolute left-0 top-0 bottom-0 z-[1] w-[3px] bg-[var(--color-brand)]"
+          />
+        )}
         {isUnread && (
           <span
             aria-hidden
@@ -989,7 +1032,7 @@ function ThreadRow({
         <div className="flex items-stretch">
           <label
             className={`flex items-center justify-center pl-3 pr-2 cursor-pointer ${
-              isActive ? "bg-[var(--color-brand)]/10" : ""
+              isActive ? "bg-[var(--color-brand)]/15" : ""
             }`}
             onClick={e => e.stopPropagation()}
           >
@@ -1003,7 +1046,8 @@ function ThreadRow({
           </label>
           <Link
             data-thread-row
-            href={`/inbox/${encodeURIComponent(scope)}/${t.id}`}
+            href={`/inbox/${encodeURIComponent(scope)}/${t.id}${listQuery ? `?${listQuery}` : ""}`}
+            aria-current={isActive ? "page" : undefined}
             style={{
               paddingTop: "var(--row-py)",
               paddingBottom: "var(--row-py)",
@@ -1011,7 +1055,7 @@ function ThreadRow({
             }}
             className={`flex-1 min-w-0 block ${
               isActive
-                ? "bg-[var(--color-brand)]/10"
+                ? "bg-[var(--color-brand)]/15"
                 : "hover:bg-neutral-100 dark:hover:bg-neutral-900"
             }`}
           >

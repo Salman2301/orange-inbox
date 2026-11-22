@@ -20,7 +20,7 @@ import AssignmentStatusTabs, {
 } from "@/components/AssignmentStatusTabs";
 import ResolvedAssignmentsList from "@/components/ResolvedAssignmentsList";
 import {
-  DEFAULT_QUADRANT,
+  TRIAGE_VIEW_COOKIE,
   parseQuadrant,
   type TriageQuadrant,
   listThreadsForTriage,
@@ -101,7 +101,10 @@ export default async function InboxLayout({
   // Triage quadrant (#3 + #7). Same `next-url` workaround as category — the
   // triage bar's client toggle pushes ?view=… and router.refresh()es, so the
   // RSC payload sees the new param on the next render.
-  const quadrantParam = readQuadrantFromHeaders(headerStore);
+  const quadrantParam = readQuadrantFromHeaders(
+    headerStore,
+    cookieStore.get(TRIAGE_VIEW_COOKIE)?.value,
+  );
   // Assignment status tab (#99). Same next-url workaround — `?status=resolved`
   // on /inbox/assigned switches the list query from active to resolved.
   const assignmentStatus = readAssignmentStatusFromHeaders(headerStore);
@@ -433,6 +436,7 @@ export default async function InboxLayout({
           <ThreadList
             threads={threads}
             scope={effectiveScope}
+            quadrant={quadrantParam}
             showDomain={effectiveScope === "all"}
           />
         </>
@@ -551,18 +555,24 @@ const VALID_CATEGORIES: ReadonlySet<string> = new Set([
   "forums",
 ]);
 
+// ?view= on the RSC request URL wins (an explicit tab click or a shared
+// link); otherwise fall back to the remembered tab cookie. `referer` is not
+// consulted here: it names the previous page, so on a full load it would
+// resurrect whatever tab that page had.
 function readQuadrantFromHeaders(
   headerStore: Awaited<ReturnType<typeof headers>>,
+  cookieValue: string | undefined,
 ): TriageQuadrant {
-  const candidate =
-    headerStore.get("next-url") ?? headerStore.get("referer") ?? null;
-  if (!candidate) return DEFAULT_QUADRANT;
-  try {
-    const u = new URL(candidate, "http://localhost");
-    return parseQuadrant(u.searchParams.get("view"));
-  } catch {
-    return DEFAULT_QUADRANT;
+  const candidate = headerStore.get("next-url");
+  if (candidate) {
+    try {
+      const view = new URL(candidate, "http://localhost").searchParams.get("view");
+      if (view) return parseQuadrant(view);
+    } catch {
+      // fall through to the cookie
+    }
   }
+  return parseQuadrant(cookieValue);
 }
 
 function readAssignmentStatusFromHeaders(
