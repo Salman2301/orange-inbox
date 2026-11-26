@@ -295,6 +295,52 @@ Until set, the form works without a challenge.
 
 Full reference: [`web/SCHEDULING.md`](./web/SCHEDULING.md).
 
+### 5. Claude connector (MCP)
+
+Orange Inbox is a remote MCP server at `https://<host>/mcp`, so Claude (or any
+MCP client that does OAuth) can read, search, draft and send mail as you. It
+needs migration `0058_mcp_oauth.sql` (applied by `./scripts/setup.sh`, or
+`cd web && npx wrangler d1 migrations apply orange-inbox --remote`) and one
+Access change.
+
+**Access.** Claude's servers can't sign in through Access, so these paths need
+a Bypass application (a separate one, since `orange-inbox-public` is at its
+five-destination limit):
+
+| Application | Destinations | Policy |
+| --- | --- | --- |
+| `orange-inbox-mcp` | `<host>/mcp`, `<host>/mcp/*`, `<host>/.well-known/*` | Bypass — Everyone |
+
+Bypassing them is safe: `/mcp` refuses every request without an OAuth access
+token, and `/mcp/oauth/*` and `/.well-known/*` only register clients, trade
+codes for tokens, and describe the server. None of these routes read the
+Access email header, which anyone could forge once Access is out of the way.
+**Keep `/oauth/authorize` behind Access**: that consent page is where you sign
+in and approve a client, and it also verifies the Access JWT against
+`ACCESS_TEAM_DOMAIN` (a var in `web/wrangler.jsonc`; set it to your team's
+`<team>.cloudflareaccess.com`, and optionally `ACCESS_AUD` to the AUD tag of
+the `orange-inbox` application).
+
+**Add it to Claude.** In Claude, open **Settings → Connectors → Add custom
+connector**, enter `https://<host>/mcp`, and approve the Orange Inbox consent
+page. Tools:
+
+| Tool | Does |
+| --- | --- |
+| `list_mailboxes` | the addresses you can read, which can send, unread counts |
+| `list_threads` | recent threads (inbox, archived or starred), by mailbox and category |
+| `search_mail` | full-text search with `from:`, `to:`, `subject:`, `is:unread`, `before:`… |
+| `get_thread` | every message in a thread as plain text, with attachment names |
+| `send_email` | send now, or reply in-thread with `reply_to_message_id` |
+| `create_draft` | save a draft to review and send from the app |
+| `update_thread` | archive, star, mark read or unread |
+
+Tools run as the approving user with that user's mailbox roles (readers can't
+send). Access tokens last an hour and refresh for 30 days. To cut every
+connected client off at once, run
+`npx wrangler d1 execute orange-inbox --remote --command "DELETE FROM oauth_tokens"`
+from `web/`.
+
 ## Installing on your phone
 
 orange-inbox ships as a Progressive Web App. Once installed it launches with

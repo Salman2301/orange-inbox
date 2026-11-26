@@ -1,7 +1,7 @@
 // orange mail service worker.
 // VERSION is the source of truth for the cache key; rewritten by
 // scripts/bump-version.mjs alongside src/lib/version.ts.
-const VERSION = 'v0.2.32';
+const VERSION = 'v0.2.35';
 const CACHE = `orange-${VERSION}`;
 // Separate runtime cache for stale-while-revalidate'd thread/message JSON.
 // Keeping it out of the precache means a SKIP_WAITING bump doesn't blow away
@@ -427,6 +427,15 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/_next/')) return; // bypass Next.js build assets
+  // OAuth consent + MCP connector endpoints: always straight to the network.
+  // The navigation fallback below would otherwise show the cached app shell
+  // in place of the consent page on a slow connection.
+  if (
+    url.pathname.startsWith('/oauth/') ||
+    url.pathname === '/mcp' ||
+    url.pathname.startsWith('/mcp/') ||
+    url.pathname.startsWith('/.well-known/')
+  ) return;
 
   // API: stale-while-revalidate for the read-only thread endpoints only.
   // Everything else under /api stays network-only so we don't paper over
