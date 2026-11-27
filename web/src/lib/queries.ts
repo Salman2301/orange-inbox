@@ -181,6 +181,10 @@ export async function listThreads(
     archivedOnly?: boolean;
     category?: MessageCategory;
     triage?: TriageFilter;
+    // "Unread" quick filter: only threads with at least one unread message.
+    // Applied in SQL so it reaches past the newest-N rows a plain listing
+    // returns.
+    unreadOnly?: boolean;
   } = {},
 ): Promise<ThreadListItem[]> {
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
@@ -209,6 +213,10 @@ export async function listThreads(
   // per-mailbox inboxes — caller decides which by passing includeMuted.
   if (!opts.includeMuted) {
     where.push("ti.muted = 0");
+  }
+
+  if (opts.unreadOnly) {
+    where.push("ti.unread_count > 0");
   }
 
   if (opts.mailboxId) {

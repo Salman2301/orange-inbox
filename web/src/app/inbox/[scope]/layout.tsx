@@ -21,6 +21,7 @@ import AssignmentStatusTabs, {
 import ResolvedAssignmentsList from "@/components/ResolvedAssignmentsList";
 import {
   TRIAGE_VIEW_COOKIE,
+  UNREAD_ONLY_COOKIE,
   parseQuadrant,
   type TriageQuadrant,
   listThreadsForTriage,
@@ -90,6 +91,8 @@ export default async function InboxLayout({
     countAssignedToUser(user.id),
   ]);
   const sidebarCollapsed = cookieStore.get("sidebar-collapsed")?.value === "1";
+  // Unread toggle on the thread list (set client-side, see ThreadList).
+  const unreadOnly = cookieStore.get(UNREAD_ONLY_COOKIE)?.value === "1";
 
   // Auto-categorization tabs (#68). Layouts can't read searchParams in this
   // Next, but the RSC request carries the URL on the `next-url` header so we
@@ -248,7 +251,7 @@ export default async function InboxLayout({
         ? // Archived view (#125): only archived threads — cross-mailbox so
           // anything the user has previously archived is findable in one
           // place, with includeMuted so muted-and-archived rows surface too.
-          listThreads(user.id, { archivedOnly: true, includeMuted: true })
+          listThreads(user.id, { archivedOnly: true, includeMuted: true, unreadOnly })
         : isVips
         ? // VIPs view spans every mailbox the user can read — see
           // listVipThreads. Cross-mailbox by design: VIPs are a per-user
@@ -283,6 +286,7 @@ export default async function InboxLayout({
               // the implicit category=primary default — the triage tabs are
               // what should narrow this view.
               category: undefined,
+              unreadOnly,
             })
           : listThreads(user.id, {
               mailboxId,
@@ -295,6 +299,7 @@ export default async function InboxLayout({
               // semantics across multi-mailbox domains need more thought),
               // so don't filter on category there either.
               category: isDomainScope ? undefined : categoryParam,
+              unreadOnly,
             }),
     isDrafts ? listDraftsForUser(user.id) : Promise.resolve([]),
     showResolvedAssignments
@@ -437,6 +442,7 @@ export default async function InboxLayout({
             threads={threads}
             scope={effectiveScope}
             quadrant={quadrantParam}
+            unreadOnly={unreadOnly}
             showDomain={effectiveScope === "all"}
           />
         </>

@@ -25,6 +25,9 @@ export const DEFAULT_QUADRANT: TriageQuadrant = "all";
 // no ?view= (opening a thread, coming back via the sidebar, a fresh visit),
 // so the inbox reopens on the tab the user was on.
 export const TRIAGE_VIEW_COOKIE = "triage-view";
+// "1" while the thread list's Unread toggle is on. A cookie rather than
+// browser storage so the scope layout can filter on the server.
+export const UNREAD_ONLY_COOKIE = "unread-only";
 export const QUADRANT_VALUES: ReadonlySet<string> = new Set([
   "action_needed",
   "quiet_humans",
@@ -84,9 +87,11 @@ export async function listThreadsForTriage(
     // #68 category tabs are orthogonal to the triage classifier; passed
     // straight through to listThreads.
     category?: MessageCategory;
+    unreadOnly?: boolean;
   },
 ): Promise<ThreadListItem[]> {
   return listThreads(userId, {
+    unreadOnly: opts.unreadOnly,
     mailboxId: opts.mailboxId,
     limit: opts.limit,
     includeMuted: opts.includeMuted,

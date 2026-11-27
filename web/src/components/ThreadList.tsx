@@ -9,7 +9,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   useTransition,
 } from "react";
 import type { ThreadListItem } from "@/lib/queries";
@@ -19,6 +18,7 @@ import {
   QUADRANT_LABELS,
   QUADRANT_VALUES,
   TRIAGE_VIEW_COOKIE,
+  UNREAD_ONLY_COOKIE,
   parseQuadrant,
   type TriageQuadrant,
 } from "@/lib/triage";
@@ -38,6 +38,9 @@ interface Props {
   // Triage tab the server filtered by (URL ?view= or the remembered-tab
   // cookie). Used when the URL itself carries no ?view=.
   quadrant?: TriageQuadrant;
+  // Whether the server already narrowed `threads` to unread ones (the
+  // UNREAD_ONLY_COOKIE the Unread toggle sets).
+  unreadOnly?: boolean;
 }
 
 interface AppliableLabel {
@@ -92,6 +95,7 @@ export default function ThreadList({
   activeThreadId: activeThreadIdProp,
   showDomain,
   quadrant: serverQuadrant = DEFAULT_QUADRANT,
+  unreadOnly: serverUnreadOnly = false,
 }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -137,19 +141,23 @@ export default function ThreadList({
   const dismissed = useDismissedThreads();
   // "Unread only" quick filter. Client-side over the rows already loaded for
   // this list, remembered across reloads. Off by default.
-  const unreadOnly = useSyncExternalStore(
-    subscribeUnreadOnly,
-    readUnreadOnly,
-    () => false,
-  );
-  const toggleUnreadOnly = useCallback(() => {
+  const [unreadOnly, setUnreadOnly] = useState(serverUnreadOnly);
+  // Flip the filter: the cookie tells the scope layout to list only unread
+  // threads (in SQL, so older unread mail past the newest-50 rows shows up
+  // too), and the local state filters the rows on screen straight away while
+  // that refresh is in flight.
+  function toggleUnreadOnly() {
+    const next = !unreadOnly;
+    setUnreadOnly(next);
     try {
-      localStorage.setItem(UNREAD_ONLY_KEY, readUnreadOnly() ? "0" : "1");
+      document.cookie = `${UNREAD_ONLY_COOKIE}=${next ? "1" : "0"}; path=/; max-age=31536000; samesite=lax`;
     } catch {
-      // Not persisted; the toggle still applies for this visit.
+      // Cookies blocked: only the rows already loaded get filtered.
     }
-    window.dispatchEvent(new Event(UNREAD_ONLY_EVENT));
-  }, []);
+    startTransition(() => {
+      router.refresh();
+    });
+  }
   // Animated removal. A dismissed thread is NOT dropped from the DOM
   // immediately — it stays mounted and plays a collapse-and-fade exit (see
   // [data-thread-exit] in globals.css), then a per-row timer adds its id to
@@ -187,6 +195,16 @@ export default function ThreadList({
       return changed ? next : prev;
     });
   }, [rawIdSet, dismissed]);
+  // Last server copy of the open thread, so an unread-only list can keep
+  // showing it after it is read (see renderThreads). Updated during render,
+  // React's pattern for state derived from changing props.
+  const [openRow, setOpenRow] = useState<ThreadListItem | null>(null);
+  const openRowFromServer = activeThreadId
+    ? rawThreads.find(t => t.id === activeThreadId)
+    : undefined;
+  if (openRowFromServer && openRowFromServer !== openRow) {
+    setOpenRow(openRowFromServer);
+  }
   // What we actually render: server threads minus the fully-removed ones. This
   // still includes rows mid-exit (dismissed but not yet timed out) so they can
   // animate. Groups, the select-all header, and the empty-state check all key
@@ -195,20 +213,31 @@ export default function ThreadList({
   // "Unread only" narrows it to threads with unread mail. The open thread
   // stays listed even once it is read, so clicking a row doesn't make it
   // vanish from under the cursor.
-  const renderThreads = useMemo(
-    () =>
-      rawThreads.filter(
+  const renderThreads = useMemo(() => {
+    const rows = rawThreads.filter(
+      t =>
+        !removed.has(t.id) &&
+        (!unreadOnly || t.unread_count > 0 || t.id === activeThreadId),
+    );
+    // Opening a thread marks it read and refreshes the list, and the server
+    // then leaves it out of an unread-only listing. Put the last copy we had
+    // back in its place so it stays put until another thread is opened.
+    if (
+      unreadOnly &&
+      openRow &&
+      openRow.id === activeThreadId &&
+      !removed.has(openRow.id) &&
+      !rows.some(t => t.id === openRow.id)
+    ) {
+      const at = rows.findIndex(
         t =>
-          !removed.has(t.id) &&
-          (!unreadOnly || t.unread_count > 0 || t.id === activeThreadId),
-      ),
-    [rawThreads, removed, unreadOnly, activeThreadId],
-  );
-  // Unread threads among the loaded rows, shown on the toggle.
-  const unreadTotal = useMemo(
-    () => rawThreads.filter(t => t.unread_count > 0 && !removed.has(t.id)).length,
-    [rawThreads, removed],
-  );
+          t.pinned < openRow.pinned ||
+          (t.pinned === openRow.pinned && t.last_message_at < openRow.last_message_at),
+      );
+      rows.splice(at === -1 ? rows.length : at, 0, openRow);
+    }
+    return rows;
+  }, [rawThreads, removed, unreadOnly, activeThreadId, openRow]);
   // Logical view (exiting rows excluded) — drives selection and counts so a row
   // on its way out can't be (de)selected or counted.
   const threads = useMemo(
@@ -218,6 +247,10 @@ export default function ThreadList({
         : renderThreads,
     [renderThreads, dismissed],
   );
+  // Shown on the Unread pill while it is on: how many unread threads are
+  // listed. Hidden while off, when the list holds only the newest rows and a
+  // count of those would undercount.
+  const unreadCount = unreadOnly ? threads.filter(t => t.unread_count > 0).length : 0;
   // Clear optimistic dismissals when the user changes scope. The provider
   // persists across scope nav (it lives in the layout), so without this an
   // item archived from /inbox/all would still be hidden when the user
@@ -620,12 +653,12 @@ export default function ThreadList({
           current={quadrant}
           onChange={navigateToQuadrant}
           unreadToggle={
-            <UnreadToggle on={unreadOnly} count={unreadTotal} onToggle={toggleUnreadOnly} />
+            <UnreadToggle on={unreadOnly} count={unreadCount} onToggle={toggleUnreadOnly} />
           }
         />
       ) : (
         <div className="flex items-center justify-end px-3 py-1.5 border-b border-neutral-200 dark:border-neutral-800">
-          <UnreadToggle on={unreadOnly} count={unreadTotal} onToggle={toggleUnreadOnly} />
+          <UnreadToggle on={unreadOnly} count={unreadCount} onToggle={toggleUnreadOnly} />
         </div>
       )}
 
@@ -937,28 +970,6 @@ function UnreadToggle({
       )}
     </button>
   );
-}
-
-const UNREAD_ONLY_KEY = "orange-inbox:unread-only";
-const UNREAD_ONLY_EVENT = "orange-inbox:unread-only-change";
-
-// Reads the remembered "Unread only" choice. Storage can be blocked, in which
-// case the filter starts off and only lasts for the visit.
-function readUnreadOnly(): boolean {
-  try {
-    return localStorage.getItem(UNREAD_ONLY_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function subscribeUnreadOnly(onChange: () => void): () => void {
-  window.addEventListener(UNREAD_ONLY_EVENT, onChange);
-  window.addEventListener("storage", onChange);
-  return () => {
-    window.removeEventListener(UNREAD_ONLY_EVENT, onChange);
-    window.removeEventListener("storage", onChange);
-  };
 }
 
 // Exit timing. Slightly longer than the [data-thread-exit] CSS animation
