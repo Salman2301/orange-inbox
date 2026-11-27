@@ -191,18 +191,33 @@ export default function ThreadList({
   // still includes rows mid-exit (dismissed but not yet timed out) so they can
   // animate. Groups, the select-all header, and the empty-state check all key
   // off this so an exiting row keeps its place until the collapse finishes.
+  //
+  // "Unread only" narrows it to threads with unread mail. The open thread
+  // stays listed even once it is read, so clicking a row doesn't make it
+  // vanish from under the cursor.
   const renderThreads = useMemo(
-    () => rawThreads.filter(t => !removed.has(t.id)),
+    () =>
+      rawThreads.filter(
+        t =>
+          !removed.has(t.id) &&
+          (!unreadOnly || t.unread_count > 0 || t.id === activeThreadId),
+      ),
+    [rawThreads, removed, unreadOnly, activeThreadId],
+  );
+  // Unread threads among the loaded rows, shown on the toggle.
+  const unreadTotal = useMemo(
+    () => rawThreads.filter(t => t.unread_count > 0 && !removed.has(t.id)).length,
     [rawThreads, removed],
   );
   // Logical view (exiting rows excluded) — drives selection and counts so a row
   // on its way out can't be (de)selected or counted.
-  const threads = useMemo(() => {
-    const live = dismissed.hasDismissed
-      ? renderThreads.filter(t => !dismissed.isDismissed(t.id))
-      : renderThreads;
-    return unreadOnly ? live.filter(t => t.unread_count > 0) : live;
-  }, [renderThreads, dismissed, unreadOnly]);
+  const threads = useMemo(
+    () =>
+      dismissed.hasDismissed
+        ? renderThreads.filter(t => !dismissed.isDismissed(t.id))
+        : renderThreads,
+    [renderThreads, dismissed],
+  );
   // Clear optimistic dismissals when the user changes scope. The provider
   // persists across scope nav (it lives in the layout), so without this an
   // item archived from /inbox/all would still be hidden when the user
@@ -600,27 +615,19 @@ export default function ThreadList({
   return (
     <div className="flex-1 flex flex-col min-h-0">
       {categoryTabsEnabled && <CategoryTabs />}
-      {triageEnabled && (
-        <TriageBar current={quadrant} onChange={navigateToQuadrant} />
+      {triageEnabled ? (
+        <TriageBar
+          current={quadrant}
+          onChange={navigateToQuadrant}
+          unreadToggle={
+            <UnreadToggle on={unreadOnly} count={unreadTotal} onToggle={toggleUnreadOnly} />
+          }
+        />
+      ) : (
+        <div className="flex items-center justify-end px-3 py-1.5 border-b border-neutral-200 dark:border-neutral-800">
+          <UnreadToggle on={unreadOnly} count={unreadTotal} onToggle={toggleUnreadOnly} />
+        </div>
       )}
-
-      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-neutral-200 dark:border-neutral-800">
-        <button
-          type="button"
-          onClick={toggleUnreadOnly}
-          aria-pressed={unreadOnly}
-          className={`shrink-0 rounded-full px-3 py-1 text-xs ${
-            unreadOnly
-              ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)] font-medium"
-              : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-          }`}
-        >
-          Unread only
-        </button>
-        {unreadOnly && renderThreads.length > 0 && threads.length === 0 && (
-          <span className="text-xs text-neutral-500">No unread threads in this view.</span>
-        )}
-      </div>
 
       {selected.size > 0 && (
         <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-3 py-2 text-sm">
@@ -716,7 +723,13 @@ export default function ThreadList({
         </div>
       )}
 
-      {renderThreads.length === 0 ? (
+      {renderThreads.length === 0 && unreadOnly && rawThreads.length > 0 ? (
+        <EmptyState
+          variant="inbox"
+          title="No unread mail"
+          body="Everything in this view has been read. Turn off Unread to see it all."
+        />
+      ) : renderThreads.length === 0 ? (
         <EmptyState
           // The unified inbox reaching empty is the triage payoff, so it gets
           // the celebratory inbox_zero treatment. Per-mailbox / VIP empties are
@@ -817,9 +830,11 @@ export default function ThreadList({
 function TriageBar({
   current,
   onChange,
+  unreadToggle,
 }: {
   current: TriageQuadrant;
   onChange: (q: TriageQuadrant) => void;
+  unreadToggle?: React.ReactNode;
 }) {
   // Split-inbox strip: one tab per triage quadrant, ordered by how often you
   // act on it. "Primary action" (humans who need a reply) leads; "Quiet"
@@ -835,40 +850,92 @@ function TriageBar({
     "all",
   ];
   return (
-    <div
-      role="tablist"
-      aria-label="Triage view"
-      className="flex items-center gap-1 px-3 py-1.5 border-b border-neutral-200 dark:border-neutral-800 overflow-x-auto"
-    >
-      {items.map(q => {
-        const active = q === current;
-        return (
-          <button
-            key={q}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(q)}
-            className={`shrink-0 rounded-full px-3 py-1 text-xs ${
-              active
-                ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)] font-medium"
-                : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-            }`}
-          >
-            {QUADRANT_LABELS[q]}
-          </button>
-        );
-      })}
+    <div className="flex items-center gap-2 px-3 py-1.5 border-b border-neutral-200 dark:border-neutral-800">
+      <div
+        role="tablist"
+        aria-label="Triage view"
+        className="flex flex-1 min-w-0 items-center gap-1 overflow-x-auto"
+      >
+        {items.map(q => {
+          const active = q === current;
+          return (
+            <button
+              key={q}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onChange(q)}
+              className={`shrink-0 rounded-full px-3 py-1 text-xs ${
+                active
+                  ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)] font-medium"
+                  : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+              }`}
+            >
+              {QUADRANT_LABELS[q]}
+            </button>
+          );
+        })}
+      </div>
+      {unreadToggle && (
+        <>
+          <span aria-hidden className="h-4 w-px shrink-0 bg-neutral-200 dark:bg-neutral-800" />
+          {unreadToggle}
+        </>
+      )}
       {/* Mobile-only launcher for the swipe-through Triage deck. Desktop users
           have j/k + keyboard actions; the card deck is the touch equivalent. */}
       <button
         type="button"
         onClick={() => document.dispatchEvent(new CustomEvent("orange:open-triage"))}
-        className="sm:hidden ml-auto shrink-0 rounded-full bg-[var(--color-brand)] px-3 py-1 text-xs font-medium text-white"
+        className="sm:hidden shrink-0 rounded-full bg-[var(--color-brand)] px-3 py-1 text-xs font-medium text-white"
       >
         Triage
       </button>
     </div>
+  );
+}
+
+// "Unread" quick filter: a pill with the number of unread threads in the
+// list. Filled in the brand colour while on, so it is obvious the list is
+// narrowed.
+function UnreadToggle({
+  on,
+  count,
+  onToggle,
+}: {
+  on: boolean;
+  count: number;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={on}
+      title={on ? "Showing unread only. Click to show all" : "Show unread threads only"}
+      className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+        on
+          ? "bg-[var(--color-brand)] text-white shadow-sm hover:opacity-90"
+          : "border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+      }`}
+    >
+      <span
+        aria-hidden
+        className={`h-1.5 w-1.5 rounded-full ${on ? "bg-white" : "bg-[var(--color-brand)]"}`}
+      />
+      Unread
+      {count > 0 && (
+        <span
+          className={`min-w-[1.25rem] rounded-full px-1.5 text-[10px] leading-4 tabular-nums ${
+            on
+              ? "bg-white/25 text-white"
+              : "bg-[var(--color-brand)]/15 text-[var(--color-brand)]"
+          }`}
+        >
+          {count}
+        </span>
+      )}
+    </button>
   );
 }
 
