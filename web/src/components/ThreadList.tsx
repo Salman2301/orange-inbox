@@ -2,7 +2,16 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 import type { ThreadListItem } from "@/lib/queries";
 import { dateBucket, formatThreadDate, senderLabel } from "@/lib/format";
 import {
@@ -126,6 +135,21 @@ export default function ThreadList({
   // via the existing bulkError banner and leave the dismissal in place
   // (the user can reload to recover failed ids).
   const dismissed = useDismissedThreads();
+  // "Unread only" quick filter. Client-side over the rows already loaded for
+  // this list, remembered across reloads. Off by default.
+  const unreadOnly = useSyncExternalStore(
+    subscribeUnreadOnly,
+    readUnreadOnly,
+    () => false,
+  );
+  const toggleUnreadOnly = useCallback(() => {
+    try {
+      localStorage.setItem(UNREAD_ONLY_KEY, readUnreadOnly() ? "0" : "1");
+    } catch {
+      // Not persisted; the toggle still applies for this visit.
+    }
+    window.dispatchEvent(new Event(UNREAD_ONLY_EVENT));
+  }, []);
   // Animated removal. A dismissed thread is NOT dropped from the DOM
   // immediately — it stays mounted and plays a collapse-and-fade exit (see
   // [data-thread-exit] in globals.css), then a per-row timer adds its id to
@@ -173,13 +197,12 @@ export default function ThreadList({
   );
   // Logical view (exiting rows excluded) — drives selection and counts so a row
   // on its way out can't be (de)selected or counted.
-  const threads = useMemo(
-    () =>
-      dismissed.hasDismissed
-        ? renderThreads.filter(t => !dismissed.isDismissed(t.id))
-        : renderThreads,
-    [renderThreads, dismissed],
-  );
+  const threads = useMemo(() => {
+    const live = dismissed.hasDismissed
+      ? renderThreads.filter(t => !dismissed.isDismissed(t.id))
+      : renderThreads;
+    return unreadOnly ? live.filter(t => t.unread_count > 0) : live;
+  }, [renderThreads, dismissed, unreadOnly]);
   // Clear optimistic dismissals when the user changes scope. The provider
   // persists across scope nav (it lives in the layout), so without this an
   // item archived from /inbox/all would still be hidden when the user
@@ -581,6 +604,24 @@ export default function ThreadList({
         <TriageBar current={quadrant} onChange={navigateToQuadrant} />
       )}
 
+      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-neutral-200 dark:border-neutral-800">
+        <button
+          type="button"
+          onClick={toggleUnreadOnly}
+          aria-pressed={unreadOnly}
+          className={`shrink-0 rounded-full px-3 py-1 text-xs ${
+            unreadOnly
+              ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)] font-medium"
+              : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+          }`}
+        >
+          Unread only
+        </button>
+        {unreadOnly && renderThreads.length > 0 && threads.length === 0 && (
+          <span className="text-xs text-neutral-500">No unread threads in this view.</span>
+        )}
+      </div>
+
       {selected.size > 0 && (
         <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-3 py-2 text-sm">
           <span className="text-neutral-600 dark:text-neutral-400">
@@ -829,6 +870,28 @@ function TriageBar({
       </button>
     </div>
   );
+}
+
+const UNREAD_ONLY_KEY = "orange-inbox:unread-only";
+const UNREAD_ONLY_EVENT = "orange-inbox:unread-only-change";
+
+// Reads the remembered "Unread only" choice. Storage can be blocked, in which
+// case the filter starts off and only lasts for the visit.
+function readUnreadOnly(): boolean {
+  try {
+    return localStorage.getItem(UNREAD_ONLY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function subscribeUnreadOnly(onChange: () => void): () => void {
+  window.addEventListener(UNREAD_ONLY_EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(UNREAD_ONLY_EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
 }
 
 // Exit timing. Slightly longer than the [data-thread-exit] CSS animation
