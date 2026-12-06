@@ -67,6 +67,16 @@ function strList(args: Args, key: string): string[] {
   return (list as string[]).map(s => s.trim()).filter(Boolean);
 }
 
+function urlList(args: Args, key: string): string[] {
+  const v = args[key];
+  if (v === undefined || v === null) return [];
+  const list = typeof v === "string" ? [v] : v;
+  if (!Array.isArray(list) || list.some(x => typeof x !== "string")) {
+    throw new ToolError(`"${key}" must be a list of URLs.`);
+  }
+  return (list as string[]).map(s => s.trim()).filter(Boolean);
+}
+
 function bool(args: Args, key: string): boolean | undefined {
   const v = args[key];
   if (v === undefined || v === null) return undefined;
@@ -336,6 +346,17 @@ export const TOOLS: ToolDef[] = [
         subject: { type: "string" },
         body: { type: "string", description: "Plain text or HTML." },
         reply_to_message_id: { type: "string" },
+        list_unsubscribe: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "For marketing or announcement mail: unsubscribe links (mailto: or https: URLs) sent as the List-Unsubscribe header, so the recipient's mail app shows an Unsubscribe button.",
+        },
+        list_unsubscribe_one_click: {
+          type: "boolean",
+          description:
+            "Also send List-Unsubscribe-Post for one-click unsubscribe (RFC 8058). Needs an https: URL in list_unsubscribe that accepts a POST.",
+        },
       },
       required: ["from_mailbox_id", "to", "body"],
       additionalProperties: false,
@@ -367,6 +388,8 @@ export const TOOLS: ToolDef[] = [
           subject,
           body,
           replyToMessageId: replyTo,
+          listUnsubscribe: urlList(args, "list_unsubscribe"),
+          listUnsubscribeOneClick: bool(args, "list_unsubscribe_one_click"),
         });
         return { sent: true, message_id: messageId, thread_id: threadId, url: `${appUrl}/inbox/${fromMailboxId}/${threadId}` };
       } catch (e) {

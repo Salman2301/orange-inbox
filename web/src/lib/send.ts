@@ -81,6 +81,12 @@ export interface SendInput {
   // body that hits /p/api/track/<token>.png when the recipient opens. Has no
   // effect on the plain-text alternative (no inline image to attach to).
   trackOpens?: boolean;
+  // Unsubscribe links for marketing mail, sent as the List-Unsubscribe header
+  // (RFC 2369) so Gmail, Outlook and Apple Mail show their own Unsubscribe
+  // button. Each entry is a mailto: or https: URL. When one-click is wanted
+  // (RFC 8058), an https URL must be present and listUnsubscribeOneClick set.
+  listUnsubscribe?: string[];
+  listUnsubscribeOneClick?: boolean;
 }
 
 export interface SendResult {
@@ -149,6 +155,12 @@ export async function sendMessage(userId: string, input: SendInput): Promise<Sen
   if (parentMessage) {
     headers["In-Reply-To"] = parentMessage.message_id_header;
     headers["References"] = [...parentReferences, parentMessage.message_id_header].join(" ");
+  }
+  if (input.listUnsubscribe?.length) {
+    Object.assign(
+      headers,
+      buildListUnsubscribeHeaders(input.listUnsubscribe, input.listUnsubscribeOneClick === true),
+    );
   }
 
   // Resolve attachment uploads: validate ownership, decide inline-vs-Mail-Drop
@@ -940,4 +952,34 @@ export async function sendCalendarInvite(
     const detail = e instanceof Error ? e.message : String(e);
     throw new SendError("send_failed", `Cloudflare rejected the invite: ${detail}`);
   }
+}
+
+// Builds List-Unsubscribe (RFC 2369) and, optionally, List-Unsubscribe-Post
+// (RFC 8058). Cloudflare's send_email binding accepts both but rejects plain
+// http: URLs, and one-click needs an https URL, so validate here and surface a
+// precise SendError instead of a generic binding failure.
+export function buildListUnsubscribeHeaders(
+  urls: string[],
+  oneClick: boolean,
+): Record<string, string> {
+  const cleaned = urls.map(u => u.trim().replace(/^<|>$/g, "")).filter(Boolean);
+  if (cleaned.length === 0) return {};
+  for (const u of cleaned) {
+    if (!/^(mailto:[^\s<>,]+@[^\s<>,]+|https:\/\/[^\s<>,]+)$/i.test(u)) {
+      throw new SendError(
+        "invalid",
+        `List-Unsubscribe entries must be mailto: or https: URLs (got "${u}").`,
+      );
+    }
+  }
+  const out: Record<string, string> = {
+    "List-Unsubscribe": cleaned.map(u => `<${u}>`).join(", "),
+  };
+  if (oneClick) {
+    if (!cleaned.some(u => /^https:/i.test(u))) {
+      throw new SendError("invalid", "One-click unsubscribe needs an https: URL.");
+    }
+    out["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click";
+  }
+  return out;
 }
