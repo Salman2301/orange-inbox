@@ -70,7 +70,21 @@ function strList(args: Args, key: string): string[] {
 function urlList(args: Args, key: string): string[] {
   const v = args[key];
   if (v === undefined || v === null) return [];
-  const list = typeof v === "string" ? [v] : v;
+  // Some MCP clients send arrays as a JSON string; accept that as well as a
+  // single URL string.
+  let list: unknown = v;
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (t.startsWith("[")) {
+      try {
+        list = JSON.parse(t);
+      } catch {
+        throw new ToolError(`"${key}" must be a list of URLs.`);
+      }
+    } else {
+      list = [t];
+    }
+  }
   if (!Array.isArray(list) || list.some(x => typeof x !== "string")) {
     throw new ToolError(`"${key}" must be a list of URLs.`);
   }
