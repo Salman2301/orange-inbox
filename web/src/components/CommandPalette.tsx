@@ -458,6 +458,7 @@ function buildViewItems(): PaletteItem[] {
     { label: "Go to Inbox", href: "/inbox/all", alts: ["all", "inboxes"] },
     { label: "Go to VIPs", href: "/inbox/vips", alts: ["vip", "important"] },
     { label: "Go to Drafts", href: "/inbox/drafts" },
+    { label: "Go to Sent", href: "/inbox/sent", alts: ["sent mail", "outbox"] },
     { label: "Go to Contacts", href: "/inbox/contacts", alts: ["people"] },
     { label: "Go to Templates", href: "/inbox/templates" },
     {

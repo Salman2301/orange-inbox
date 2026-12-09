@@ -585,6 +585,13 @@ function MailNavBody({
           collapsed={collapsed}
         />
         <SpecialLink
+          href="/inbox/sent"
+          label="Sent"
+          active={scope === "sent"}
+          icon={<SentIcon />}
+          collapsed={collapsed}
+        />
+        <SpecialLink
           href="/inbox/templates"
           label="Templates"
           active={scope === "templates"}
@@ -1484,6 +1491,15 @@ function ArchivedIcon() {
       <rect x="1.5" y="2.5" width="13" height="3" rx="0.5" />
       <path d="M2.5 5.5v7a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-7" />
       <path d="M6 8.5h4" />
+    </svg>
+  );
+}
+
+function SentIcon() {
+  // Paper plane — matches the "Send" affordance in the composer.
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+      <path d="M1.2 1.3a.6.6 0 0 1 .8-.3l13 6.5a.6.6 0 0 1 0 1L2 15a.6.6 0 0 1-.8-.7L2.9 8.6H8a.6.6 0 0 0 0-1.2H2.9L1.2 1.7Z" />
     </svg>
   );
 }

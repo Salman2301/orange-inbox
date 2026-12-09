@@ -8,6 +8,7 @@ import {
   listDueFollowups,
   listMailboxesForUser,
   listSpamReportedThreads,
+  listSentThreads,
   listStarredThreads,
   listThreads,
   listVipThreads,
@@ -154,6 +155,9 @@ export default async function InboxLayout({
     // archived threads. The default inbox listing hides archived, so this
     // scope is the only place to see them on their own.
     "archived",
+    // Sent: every thread with an outbound message in a mailbox the user can
+    // read, newest send first. Listing logic in queries.ts → listSentThreads.
+    "sent",
   ]);
   // `domain:<id>` is a unified view across every mailbox the user can read on
   // a given domain — picked up below in the listThreads filter. `layout:<id>`
@@ -180,6 +184,7 @@ export default async function InboxLayout({
   const isSpam = effectiveScope === "spam";
   const isStarred = effectiveScope === "starred";
   const isArchived = effectiveScope === "archived";
+  const isSent = effectiveScope === "sent";
   const isDomainScope = matchedDomain !== null && effectiveScope === scope;
   const isLayoutScope = matchedLayout !== null && effectiveScope === scope;
   // Board view is only offered on a single mailbox scope — the board owns a
@@ -211,6 +216,7 @@ export default async function InboxLayout({
     isSpam ||
     isStarred ||
     isArchived ||
+    isSent ||
     isFullPage ||
     isDomainScope ||
     isLayoutScope
@@ -247,6 +253,8 @@ export default async function InboxLayout({
           // has hit ★ on. Includes archived rows so it doubles as a
           // "saved for later" stash. See listStarredThreads.
           listStarredThreads(user.id)
+        : isSent
+        ? listSentThreads(user.id)
         : isArchived
         ? // Archived view (#125): only archived threads — cross-mailbox so
           // anything the user has previously archived is findable in one
@@ -363,6 +371,8 @@ export default async function InboxLayout({
           ? "Starred"
           : isArchived
           ? "Archived"
+          : isSent
+          ? "Sent"
           : effectiveScope === "all"
           ? "All inboxes"
           : isDomainScope

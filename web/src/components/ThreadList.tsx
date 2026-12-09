@@ -82,6 +82,7 @@ const SCOPES_WITHOUT_CATEGORIES: ReadonlySet<string> = new Set([
   "all",
   "drafts",
   "vips",
+  "sent",
 ]);
 function showsCategoryTabs(scope: string): boolean {
   if (SCOPES_WITHOUT_CATEGORIES.has(scope)) return false;

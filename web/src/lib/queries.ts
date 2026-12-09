@@ -1158,6 +1158,101 @@ export async function listSpamReportedThreads(
   return (results ?? []).map(parseThreadListRow);
 }
 
+// Sent view: every thread with at least one outbound message in a mailbox the
+// user can read, newest send first. Outbound rows live in the mail-plane DBs,
+// so we fan out (like listSpamReportedThreads), keep each thread's latest
+// outbound `date`, then resolve the rows through threads_index. Archived and
+// muted threads are included: a sent message should always be findable here.
+export async function listSentThreads(
+  userId: string,
+  opts: { limit?: number } = {},
+): Promise<ThreadListItem[]> {
+  const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+
+  const { results: access } = await getDb()
+    .prepare(`SELECT mailbox_id FROM user_mailbox_access WHERE user_id = ?`)
+    .bind(userId)
+    .all<{ mailbox_id: string }>();
+  const mailboxIds = (access ?? []).map(r => r.mailbox_id);
+  if (mailboxIds.length === 0) return [];
+
+  const mailDbs = await getActiveMailDbs();
+  const lastSentAt = new Map<string, number>();
+  for (const { db } of mailDbs) {
+    const { results } = await db
+      .prepare(
+        `SELECT thread_id, MAX(date) AS sent_at
+           FROM messages
+          WHERE mailbox_id IN (SELECT value FROM json_each(?))
+            AND direction = 'outbound'
+          GROUP BY thread_id
+          ORDER BY sent_at DESC
+          LIMIT ?`,
+      )
+      .bind(JSON.stringify(mailboxIds), limit)
+      .all<{ thread_id: string; sent_at: number }>();
+    for (const r of results ?? []) {
+      const prev = lastSentAt.get(r.thread_id) ?? 0;
+      if (r.sent_at > prev) lastSentAt.set(r.thread_id, r.sent_at);
+    }
+  }
+  if (lastSentAt.size === 0) return [];
+
+  const ids = Array.from(lastSentAt.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([id]) => id);
+  const sql = `
+    SELECT
+      ti.thread_id AS id,
+      ti.subject_normalized,
+      ti.last_message_at,
+      ti.message_count,
+      ti.unread_count,
+      ti.starred,
+      ti.archived,
+      ti.muted,
+      ti.pinned,
+      ti.follow_up_enabled,
+      ti.follow_up_days,
+      ti.follow_up_minutes,
+      d.id   AS domain_id,
+      d.name AS domain_name,
+      mb.id  AS mailbox_id,
+      mb.local_part AS mailbox_local_part,
+      ti.last_subject   AS last_subject,
+      ti.last_from_addr AS last_from_addr,
+      ti.last_from_name AS last_from_name,
+      ti.last_snippet   AS last_snippet,
+      (
+        SELECT JSON_GROUP_ARRAY(
+                 JSON_OBJECT('id', l.id, 'name', l.name, 'color', l.color)
+               )
+          FROM (
+            SELECT l.id, l.name, l.color
+              FROM thread_labels tl
+              INNER JOIN labels l ON l.id = tl.label_id
+             WHERE tl.thread_id = ti.thread_id
+             ORDER BY l.name
+          ) AS l
+      ) AS labels_json
+    FROM threads_index ti
+    INNER JOIN mailboxes mb ON mb.id = ti.mailbox_id
+    INNER JOIN domains d   ON d.id = mb.domain_id
+    INNER JOIN user_mailbox_access uma
+            ON uma.mailbox_id = ti.mailbox_id AND uma.user_id = ?
+    WHERE ti.thread_id IN (SELECT value FROM json_each(?))
+  `;
+  const { results } = await getDb()
+    .prepare(sql)
+    .bind(userId, JSON.stringify(ids))
+    .all<ThreadListRow>();
+  const order = new Map(ids.map((id, i) => [id, i]));
+  return (results ?? [])
+    .map(parseThreadListRow)
+    .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+}
+
 // ─── Follow-up (issue #26) ───────────────────────────────────────────────
 //
 // "You sent this N days ago and they haven't replied — bump?" Surfaces
