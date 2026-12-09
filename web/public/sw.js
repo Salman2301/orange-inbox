@@ -30,6 +30,27 @@ const SHELL = [
 // almost always wins the race and serves fresh HTML.
 const NAV_TIMEOUT_MS = 3000;
 
+// Cloudflare Access fronts the app. With X-Requested-With set, a lapsed
+// session answers 401 + `WWW-Authenticate: Cloudflare-Access …` instead of a
+// redirect to its login page (see src/lib/access-session.ts), so our own
+// requests can tell "signed out" from "offline".
+const ACCESS_XHR = { 'X-Requested-With': 'XMLHttpRequest' };
+const SIGNED_OUT_NOTE = "You're signed out of Orange Inbox. Tap to sign in, then try again.";
+
+function isAccessChallenge(res) {
+  return res.status === 401 && /^Cloudflare-Access\b/i.test(res.headers.get('www-authenticate') || '');
+}
+
+// True while the Access session is known to have lapsed (a page told us, or
+// one of our own requests hit it); cleared by the next good navigation or a
+// page's 'access-signed-in'. In memory only: a restarted worker relearns it.
+let accessSignedOut = false;
+
+function noteSignedOut() {
+  accessSignedOut = true;
+  return broadcast({ type: 'access-signed-out' });
+}
+
 // IndexedDB store for queued outbound messages. Schema:
 //   { id (autoinc), createdAt, payload, status, lastError, attempts }
 // payload is the verbatim JSON body the composer would have POSTed to
@@ -168,9 +189,17 @@ async function flushOutbox(reason) {
         const res = await fetch('/api/messages', {
           method: 'POST',
           credentials: 'include',
-          headers: { 'content-type': 'application/json' },
+          headers: { ...ACCESS_XHR, 'content-type': 'application/json' },
           body: JSON.stringify(row.payload),
         });
+        if (isAccessChallenge(res)) {
+          // Signed out, not rejected: keep it queued until the user signs
+          // back in (the page sends 'access-signed-in', which flushes).
+          await updateOutbox(row.id, { status: 'pending', lastError: 'signed out' });
+          await broadcast({ type: 'outbox-flush-progress', id: row.id, status: 'deferred' });
+          await noteSignedOut();
+          break;
+        }
         if (res.ok) {
           await deleteOutbox(row.id);
           sent++;
@@ -271,6 +300,16 @@ self.addEventListener('message', (e) => {
     e.waitUntil(flushOutbox(data.reason || 'manual').catch(() => {}));
     return;
   }
+  if (data.type === 'access-signed-out') {
+    accessSignedOut = true;
+    return;
+  }
+  if (data.type === 'access-signed-in') {
+    accessSignedOut = false;
+    // Sends queued while signed out can go now.
+    e.waitUntil(flushOutbox('signed-in').catch(() => {}));
+    return;
+  }
   if (data.type === 'list-outbox') {
     e.waitUntil(
       (async () => {
@@ -352,6 +391,9 @@ function staleWhileRevalidate(req) {
         if (res.ok) {
           // Don't block the response on the cache write.
           cacheApiResponse(req, res).catch(() => {});
+        } else if (isAccessChallenge(res)) {
+          // The page may be showing the cached copy: tell it the session lapsed.
+          noteSignedOut().catch(() => {});
         }
         return res;
       })
@@ -387,6 +429,19 @@ async function navigationResponse(event, req) {
       .match(req)
       .then((r) => r || caches.match('/inbox/all'))
       .then((r) => r || caches.match('/'));
+
+  // Signed out of Access: this navigation is the user's way back to the login
+  // page, so wait for it. Racing it against the cached shell would show the
+  // stale inbox again on a slow connection instead of the sign-in.
+  if (accessSignedOut) {
+    try {
+      const res = await fetch(req);
+      if (res.ok) accessSignedOut = false;
+      return res;
+    } catch {
+      return (await fallback()) || Response.error();
+    }
+  }
 
   const network = fetch(req).then((res) => {
     // Keep the precached shell entries fresh for the next cold start, but
@@ -430,11 +485,15 @@ self.addEventListener('fetch', (e) => {
   // OAuth consent + MCP connector endpoints: always straight to the network.
   // The navigation fallback below would otherwise show the cached app shell
   // in place of the consent page on a slow connection.
+  // Cloudflare's own /cdn-cgi/ endpoints (the Access sign-in callback,
+  // logout) likewise: a cached shell served in place of the callback's
+  // redirect would leave the browser on a half-finished sign-in.
   if (
     url.pathname.startsWith('/oauth/') ||
     url.pathname === '/mcp' ||
     url.pathname.startsWith('/mcp/') ||
-    url.pathname.startsWith('/.well-known/')
+    url.pathname.startsWith('/.well-known/') ||
+    url.pathname.startsWith('/cdn-cgi/')
   ) return;
 
   // API: stale-while-revalidate for the read-only thread endpoints only.
@@ -584,12 +643,14 @@ self.addEventListener('notificationclick', (e) => {
         fetch(`/api/calendar/reminders/${encodeURIComponent(eventId)}/snooze`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'content-type': 'application/json' },
+          headers: { ...ACCESS_XHR, 'content-type': 'application/json' },
           body: JSON.stringify({ minutes_before: minutesBefore, snooze_for_minutes: 5 }),
         })
           .then(async (res) => {
             if (!res.ok) {
-              const detail = await res.text().catch(() => '');
+              const detail = isAccessChallenge(res)
+                ? SIGNED_OUT_NOTE
+                : await res.text().catch(() => '');
               await self.registration.showNotification('Snooze failed', {
                 body: detail.slice(0, 140) || 'Tap to open the calendar.',
                 icon: '/icon-192.png',
@@ -629,14 +690,16 @@ self.addEventListener('notificationclick', (e) => {
       fetch('/api/internal/notify-reply', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'content-type': 'application/json' },
+        headers: { ...ACCESS_XHR, 'content-type': 'application/json' },
         body: JSON.stringify({ threadId, body: replyText }),
       })
         .then(async (res) => {
           if (!res.ok) {
             // Surface failure with a follow-up notification so the user
             // notices their reply didn't go out.
-            const detail = await res.text().catch(() => '');
+            const detail = isAccessChallenge(res)
+              ? SIGNED_OUT_NOTE
+              : await res.text().catch(() => '');
             await self.registration.showNotification('Reply failed', {
               body: detail.slice(0, 140) || 'Tap to open the thread and try again.',
               icon: '/icon-192.png',
@@ -665,11 +728,22 @@ self.addEventListener('notificationclick', (e) => {
       fetch(`/api/threads/${encodeURIComponent(threadId)}`, {
         method: 'PATCH',
         credentials: 'include',
-        headers: { 'content-type': 'application/json' },
+        headers: { ...ACCESS_XHR, 'content-type': 'application/json' },
         body: JSON.stringify({ archived: true }),
-      }).catch(() => {
-        // Network/auth failure — best-effort; the client will catch up later.
-      }),
+      })
+        .then((res) => {
+          if (!isAccessChallenge(res)) return;
+          return self.registration.showNotification('Archive failed', {
+            body: SIGNED_OUT_NOTE,
+            icon: '/icon-192.png',
+            badge: '/icon-192.png',
+            tag: `thread-${threadId}-archive-failed`,
+            data: { url },
+          });
+        })
+        .catch(() => {
+          // Network failure — best-effort; the client will catch up later.
+        }),
     );
     return;
   }
@@ -719,7 +793,7 @@ async function renewPushSubscription(existing) {
   // the server's VAPID key.
   let sub = existing || (await self.registration.pushManager.getSubscription());
   if (!sub) {
-    const vapidRes = await fetch('/api/push/vapid', { credentials: 'include' });
+    const vapidRes = await fetch('/api/push/vapid', { credentials: 'include', headers: ACCESS_XHR });
     if (!vapidRes.ok) return;
     const { publicKey } = await vapidRes.json();
     sub = await self.registration.pushManager.subscribe({
@@ -730,7 +804,7 @@ async function renewPushSubscription(existing) {
   await fetch('/api/push/subscribe', {
     method: 'POST',
     credentials: 'include',
-    headers: { 'content-type': 'application/json' },
+    headers: { ...ACCESS_XHR, 'content-type': 'application/json' },
     body: JSON.stringify({ subscription: sub.toJSON() }),
   });
 }

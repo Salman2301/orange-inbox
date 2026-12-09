@@ -3,6 +3,7 @@ import { Geist, Fraunces } from "next/font/google";
 import { cookies } from "next/headers";
 import "./globals.css";
 import PWAClient from "@/components/PWAClient";
+import AccessSessionBanner from "@/components/AccessSessionBanner";
 import {
   DEFAULT_PREFERENCES,
   PREFS_COOKIE,
@@ -75,6 +76,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
       <body className="min-h-full bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 font-sans">
         {children}
+        <AccessSessionBanner />
         <PWAClient />
       </body>
     </html>

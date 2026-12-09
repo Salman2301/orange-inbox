@@ -22,6 +22,7 @@ import RelativeTime from "./RelativeTime";
 import UndoSendToast from "./UndoSendToast";
 import { useToast } from "./ToastProvider";
 import { queueSend } from "@/lib/sw-client";
+import { SIGNED_OUT_MESSAGE, isSignedOutResponse } from "@/lib/access-session";
 
 // Lexical + @lexical/* is the single heaviest dependency in the client
 // bundle (~200 KB+ of JS). The composer is the only thing on the inbox
@@ -692,6 +693,55 @@ function ComposeModal({
     const shouldArchive = !!opts?.archiveAfterSend && !!archiveThreadId;
 
     runSend(async () => {
+      const sendPayload = {
+        from_mailbox_id: fromMailboxId,
+        send_as_alias_id: sendAsAliasId ?? undefined,
+        to: toList,
+        cc: ccList.length ? ccList : undefined,
+        subject,
+        body: bodyHtml,
+        reply_to_message_id: args.replyToMessageId,
+        draft_id: draftId ?? undefined,
+        attachment_ids: attachments.length ? attachments.map(a => a.id) : undefined,
+        confidential: confidentialPayload.value ?? undefined,
+        track_opens: effectiveTrackOpens ? true : undefined,
+      };
+
+      // Hand the payload to the service worker's outbox, which sends it once
+      // the connection — or the Cloudflare Access session — is back. Falls
+      // back to surfacing the error if the SW isn't around (e.g. plain HTTP
+      // dev) so the user isn't left thinking it queued silently.
+      const queueForLater = async (why: "offline" | "signed-out") => {
+        const queuedId = await queueSend(sendPayload);
+        if (queuedId === null) {
+          setError(
+            why === "offline"
+              ? "You're offline. Try again when you have a connection."
+              : SIGNED_OUT_MESSAGE,
+          );
+          return;
+        }
+        toast({
+          message:
+            why === "offline"
+              ? "Queued — will send when online."
+              : "You're signed out — queued, it will send after you sign in.",
+        });
+        rememberIdentityForFirstRecipient();
+        if (why === "offline") {
+          // Best-effort registration of a Background Sync tag so Chromium can
+          // replay even if the app is closed by the time we reconnect.
+          try {
+            const reg = await navigator.serviceWorker?.ready;
+            // SyncManager isn't in the standard lib.dom types yet.
+            const sync = (reg as unknown as { sync?: { register: (tag: string) => Promise<void> } })
+              ?.sync;
+            await sync?.register("orange-outbox-flush");
+          } catch {}
+        }
+        onClose();
+      };
+
       // With Undo Send enabled, route through the scheduled pipeline with a
       // short hold window. The toast shown after onClose() lets the user
       // cancel within the delay; the existing cron picks the row up after.
@@ -700,22 +750,9 @@ function ComposeModal({
         const res = await fetch("/api/scheduled", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            from_mailbox_id: fromMailboxId,
-            send_as_alias_id: sendAsAliasId ?? undefined,
-            to: toList,
-            cc: ccList.length ? ccList : undefined,
-            subject,
-            body: bodyHtml,
-            reply_to_message_id: args.replyToMessageId,
-            draft_id: draftId ?? undefined,
-            attachment_ids: attachments.length ? attachments.map(a => a.id) : undefined,
-            scheduled_for: scheduledFor,
-            kind: "undo_send",
-            confidential: confidentialPayload.value ?? undefined,
-            track_opens: effectiveTrackOpens ? true : undefined,
-          }),
+          body: JSON.stringify({ ...sendPayload, scheduled_for: scheduledFor, kind: "undo_send" }),
         });
+        if (isSignedOutResponse(res)) return queueForLater("signed-out");
         if (!res.ok) {
           const b = (await res.json().catch(() => ({}))) as { error?: string };
           setError(b.error ?? `Send failed (${res.status})`);
@@ -730,19 +767,6 @@ function ComposeModal({
         return;
       }
 
-      const sendPayload = {
-        from_mailbox_id: fromMailboxId,
-        send_as_alias_id: sendAsAliasId ?? undefined,
-        to: toList,
-        cc: ccList.length ? ccList : undefined,
-        subject,
-        body: bodyHtml,
-        reply_to_message_id: args.replyToMessageId,
-        draft_id: draftId ?? undefined,
-        attachment_ids: attachments.length ? attachments.map(a => a.id) : undefined,
-        confidential: confidentialPayload.value ?? undefined,
-        track_opens: effectiveTrackOpens ? true : undefined,
-      };
       let res: Response;
       try {
         res = await fetch("/api/messages", {
@@ -751,29 +775,10 @@ function ComposeModal({
           body: JSON.stringify(sendPayload),
         });
       } catch {
-        // Network failure (offline, DNS, etc). Hand the payload to the
-        // service worker so it can replay once we're back online. Falls
-        // back to surfacing the error if the SW isn't around (e.g. plain
-        // HTTP dev) so the user isn't left thinking it queued silently.
-        const queuedId = await queueSend(sendPayload);
-        if (queuedId === null) {
-          setError("You're offline. Try again when you have a connection.");
-          return;
-        }
-        toast({ message: "Queued — will send when online." });
-        rememberIdentityForFirstRecipient();
-        // Best-effort registration of a Background Sync tag so Chromium can
-        // replay even if the app is closed by the time we reconnect.
-        try {
-          const reg = await navigator.serviceWorker?.ready;
-          // SyncManager isn't in the standard lib.dom types yet.
-          const sync = (reg as unknown as { sync?: { register: (tag: string) => Promise<void> } })
-            ?.sync;
-          await sync?.register("orange-outbox-flush");
-        } catch {}
-        onClose();
-        return;
+        // Network failure (offline, DNS, etc): replay once we're back online.
+        return queueForLater("offline");
       }
+      if (isSignedOutResponse(res)) return queueForLater("signed-out");
       if (!res.ok) {
         const b = (await res.json().catch(() => ({}))) as { error?: string };
         setError(b.error ?? `Send failed (${res.status})`);

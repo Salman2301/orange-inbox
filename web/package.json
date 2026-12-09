@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node --test 'src/**/*.test.mjs'",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "npm run version:bump && opennextjs-cloudflare build && OPEN_NEXT_DEPLOY=true wrangler deploy",
     "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",

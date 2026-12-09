@@ -220,6 +220,26 @@ Visit the host URL — you redirect to Access, sign in (PIN or your IdP), and
 land back in the app authenticated. The first sign-in lazily creates a row
 in the `users` table.
 
+**Session length and sign-in (recommended).** Access's defaults — 24-hour
+application and global sessions — sign you out every day. Its login page
+also carries a sign-in ticket that is only valid for 10 minutes, so finishing
+a sign-in from a stale copy of that page (Back, a restored tab, the installed
+PWA waking up) fails with "invalid state". To avoid both:
+
+- On the `orange-inbox` application, with a single identity provider, turn on
+  **Apply instant authentication**. Access then goes straight to the provider
+  instead of showing its own login page. Set **Session Duration** to a week
+  (up to a month is allowed).
+- Under **Access settings**, set the **global session duration** to at least
+  the application's (e.g. a month). An expired application session then
+  renews without a login.
+- Leave the Allow policy's session duration at **Same as application session
+  timeout**. A policy value overrides the application's.
+
+When a session does lapse, the app shows a "You're signed out" bar, stops
+calling the API until you sign in again, and keeps unsent mail in the outbox
+(see `web/src/lib/access-session.ts`).
+
 > **MFA / hardware keys:** configured per identity provider in Zero Trust →
 > Settings → Authentication. Enabling a TOTP or WebAuthn factor on the
 > provider applies automatically to the orange-inbox app.
