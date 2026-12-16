@@ -9,9 +9,53 @@ and want a real inbox UI instead of forwarding everything to a third party.
 > notifications, PWA install, and Calendly-style meeting booking — is
 > working end-to-end. Versions are still 0.2.x; expect rough edges.
 
+## About this fork
+
+This is a fork of [InventiveHQ/orange-inbox](https://github.com/InventiveHQ/orange-inbox).
+**Almost all of Orange Inbox is upstream's work**, by Sean Conroy
+([Inventive HQ](https://inventivehq.com)): the inbox, compose, calendar,
+scheduling, search, push notifications and the rest of what this README
+describes. All credit for those goes to upstream.
+
+This fork adds fixes and a few features found while running Orange Inbox day
+to day as a business mailbox. Fixes that apply to everyone are offered back
+upstream one pull request at a time.
+
+**Fixes**
+
+- Mailbox views no longer fail with `D1_ERROR: too many SQL variables` once a
+  mailbox has more than ~100 threads: ID lists are bound as one JSON parameter
+  (`json_each`) instead of one `?` per ID. Offered upstream in
+  [#135](https://github.com/InventiveHQ/orange-inbox/pull/135).
+- A draft is sent at most once, and draft replies stay in their thread.
+- The compose Send button stays in view.
+- Designed HTML email signatures stay intact in the editor.
+- `message_calendar_events` gets its `rrule` and `tz` columns on the primary DB
+  too (migration `0057`).
+- The OpenNext dev proxy only starts in development, not during production
+  builds.
+- `?view=` is honoured on a full page load of the inbox.
+- Blocked senders are hidden from inbox lists, and the web Worker uses smart
+  placement to run next to D1, which cuts request latency.
+- A lapsed Cloudflare Access session shows a sign-in banner instead of
+  breaking the app, and queued sends wait until you sign back in.
+- `npm run deploy` runs `wrangler deploy` after the OpenNext build, so it also
+  works non-interactively behind Cloudflare Access.
+
+**Additions**
+
+- A remote MCP server, so Orange Inbox works as a Claude connector (see
+  [Claude connector (MCP)](#5-claude-connector-mcp)). `send_email` can set a
+  `List-Unsubscribe` header.
+- A Sent folder listing threads with outbound mail.
+- An Unread only filter, applied on the server so older unread mail shows.
+- A thread right-click menu with Report spam. The list keeps its scroll
+  position when you open a thread, highlights the open thread and remembers
+  the triage tab.
+
 ## Try it
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/InventiveHQ/orange-inbox)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Salman2301/orange-inbox)
 
 The button forks this repo into your GitHub, creates the D1 / R2 / KV
 resources, and deploys both Workers. Two manual steps remain after that:

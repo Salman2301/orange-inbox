@@ -7,7 +7,7 @@
 // forged header must not be enough to get tokens for someone else's mailbox.
 //
 // Config (wrangler vars):
-//   ACCESS_TEAM_DOMAIN  e.g. "ascodelabs.cloudflareaccess.com" (required)
+//   ACCESS_TEAM_DOMAIN  e.g. "<team>.cloudflareaccess.com" (required)
 //   ACCESS_AUD          the Access application's AUD tag (optional, recommended)
 
 import { getEnv } from "@/lib/db";
